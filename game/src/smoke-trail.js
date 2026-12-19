@@ -8,7 +8,6 @@ import { addScaled, clamp, distance } from './vector-math.js';
 const PUFF_SPACING = 3.2; // metres between ribbon points
 const LIFETIME = 75; // seconds before a puff has gone
 const BIRTH_WIDTH = 2.4; // metres
-const SPREAD = 0.11; // metres of width gained per second
 
 export function createSmoke() {
   return { puffs: [], lastPos: null, on: false, broken: true };
@@ -39,32 +38,10 @@ export function ageSmoke(smoke, t) {
 }
 
 /**
- * Ribbon segments for drawing: each {a, b, width, alpha} in world space, with the wind's
- * drift applied by age. Thick and opaque when fresh, wide and thin when old.
- */
-export function ribbonSegments(smoke, t, wind) {
-  const segs = [];
-  const P = smoke.puffs;
-  let prev = null;
-  for (let i = 0; i < P.length; i++) {
-    const q = P[i];
-    const age = t - q.born;
-    const pos = addScaled(q, wind, age * 0.9);
-    pos.y += age * 0.15; // warm smoke lifts a little
-    if (prev && !q.start) {
-      const width = BIRTH_WIDTH + age * SPREAD * 10 * (1 - Math.exp(-age / 6));
-      const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.4 * clamp(age * 4, 0.35, 1);
-      segs.push({ a: prev, b: pos, width, alpha, age });
-    }
-    prev = pos;
-  }
-  return segs;
-}
-
-/**
  * The ribbon as continuous strands for drawing: each strand is a list of
- * {pos, width, alpha, age}, oldest first, freshest (at the nozzle) last. Width grows
- * with age from a narrow tip at the nozzle; alpha fades with age.
+ * {pos, width, alpha, age}, oldest first, freshest (at the nozzle) last. It follows the
+ * flown path (the wind only nudges it), is widest just behind the tail and tapers and
+ * fades as it ages.
  */
 export function ribbonStrands(smoke, t, wind) {
   const strands = [];
@@ -72,10 +49,12 @@ export function ribbonStrands(smoke, t, wind) {
   for (const q of smoke.puffs) {
     if (q.start || !cur) { cur = []; strands.push(cur); }
     const age = t - q.born;
-    const pos = addScaled(q, wind, age * 0.9);
-    pos.y += age * 0.15; // warm smoke lifts a little
-    const width = BIRTH_WIDTH * (0.35 + 0.65 * clamp(age / 1.2, 0, 1)) + age * SPREAD * 10 * (1 - Math.exp(-age / 6));
-    const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.6;
+    const pos = addScaled(q, wind, age * 0.22);
+    pos.y += age * 0.05; // warm smoke lifts a little
+    const plume = 0.6 + 0.4 * clamp(age / 0.5, 0, 1); // swells out of the nozzle
+    const taper = 1 - 0.62 * clamp(age / 40, 0, 1) ** 0.8; // then thins with age
+    const width = BIRTH_WIDTH * plume * taper;
+    const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.3;
     cur.push({ pos, width, alpha, age });
   }
   return strands.filter((s) => s.length >= 2);

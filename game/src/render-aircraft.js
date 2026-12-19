@@ -188,6 +188,11 @@ export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, size
     faces.push({ s, depth: depth / s.length, n, paint: face.paint });
   }
   faces.sort((a, b) => b.depth - a.depth);
+  // The prop sits at the nose: seen from behind, the body hides it, so it is drawn first;
+  // seen from ahead it is drawn last, clipped out of the canopy so the glass stays clear.
+  const blades = plane.shape?.blades ?? 2, len = plane.shape?.length ?? 1;
+  const propBehind = dot(f.fwd, viewDir) < 0;
+  if (propBehind) drawProp(ctx, P, f, toWorld, t, engineOff, blades, len, []);
   // Halo pass: a soft light outline around the whole machine, so it separates from the ground.
   ctx.save();
   ctx.lineJoin = 'round';
@@ -224,45 +229,74 @@ export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, size
     ctx.lineWidth = 0.6;
     ctx.stroke();
   }
-  drawProp(ctx, P, f, toWorld, t, engineOff, plane.shape?.blades ?? 2, plane.shape?.length ?? 1);
+  if (!propBehind) drawProp(ctx, P, f, toWorld, t, engineOff, blades, len, faces.filter((fc) => fc.paint === 'glass').map((fc) => fc.s));
 }
 
-function drawProp(ctx, P, f, toWorld, t, engineOff, blades, L) {
-  const hub = 3.36 * L, R = 1.0;
+function drawProp(ctx, P, f, toWorld, t, engineOff, blades, L, keepClear) {
+  const hub = 3.36 * L, R = 1.0, N = 48;
   const ring = [];
-  for (let i = 0; i < 32; i++) {
-    const a = (i / 32) * Math.PI * 2;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2;
     const p = P.project(toWorld(v3(Math.cos(a) * R, 0.06 + Math.sin(a) * R, hub)));
     if (!p) return;
     ring.push(p);
   }
-  const path = () => { ctx.beginPath(); ctx.moveTo(ring[0].x, ring[0].y); for (const p of ring) ctx.lineTo(p.x, p.y); ctx.closePath(); };
-  if (!engineOff) {
-    // The spinning disc: a translucent grey sheen with a yellow tip ring.
-    path();
-    ctx.fillStyle = `rgba(48,46,44,${0.16 + 0.12 * (f.throttle ?? 0.6)})`;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,214,90,0.7)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+  ctx.save();
+  if (keepClear.length) {
+    // Everything but the canopy glass.
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    for (const poly of keepClear) {
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.closePath();
+    }
+    ctx.clip('evenodd');
   }
-  const spin = engineOff ? 0.4 : t * 47;
-  for (let k = 0; k < blades; k++) {
-    const a = spin + (k * Math.PI * 2) / blades;
-    const tipP = P.project(toWorld(v3(Math.cos(a) * R * 0.97, 0.06 + Math.sin(a) * R * 0.97, hub)));
-    const rootP = P.project(toWorld(v3(Math.cos(a) * 0.15, 0.06 + Math.sin(a) * 0.15, hub)));
-    if (!tipP || !rootP) continue;
-    ctx.strokeStyle = engineOff ? '#26272a' : 'rgba(30,30,34,0.45)';
-    ctx.lineWidth = engineOff ? 4 : 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(rootP.x, rootP.y); ctx.lineTo(tipP.x, tipP.y); ctx.stroke();
-    if (engineOff) {
-      ctx.strokeStyle = '#ffd34d';
-      ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  if (!engineOff) {
+    // The spinning disc: barely there, a thin rim, and the blade tips smeared into
+    // motion-blurred arcs that fade behind each tip.
+    ctx.beginPath();
+    ctx.moveTo(ring[0].x, ring[0].y);
+    for (const p of ring) ctx.lineTo(p.x, p.y);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,250,240,0.05)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(240,236,226,0.32)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.filter = 'blur(1.2px)';
+    const spin = t * 47;
+    const arcLen = Math.round(N * 0.3);
+    for (let k = 0; k < blades; k++) {
+      const a = spin + (k * Math.PI * 2) / blades;
+      const i0 = Math.round((((a / (Math.PI * 2)) % 1) + 1) % 1 * N);
+      for (let j = 0; j < arcLen; j++) {
+        const A = ring[(i0 - j + N) % N], B = ring[(i0 - j - 1 + N) % N];
+        const fade = 1 - j / arcLen;
+        ctx.strokeStyle = `rgba(255,214,110,${0.55 * fade * fade})`;
+        ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+      }
+    }
+    ctx.filter = 'none';
+  } else {
+    // Engine off: the blades stand still, tips painted yellow.
+    for (let k = 0; k < blades; k++) {
+      const a = 0.4 + (k * Math.PI * 2) / blades;
+      const tipP = P.project(toWorld(v3(Math.cos(a) * R * 0.97, 0.06 + Math.sin(a) * R * 0.97, hub)));
+      const rootP = P.project(toWorld(v3(Math.cos(a) * 0.15, 0.06 + Math.sin(a) * 0.15, hub)));
       const tp2 = P.project(toWorld(v3(Math.cos(a) * R * 0.8, 0.06 + Math.sin(a) * R * 0.8, hub)));
-      if (tp2) { ctx.beginPath(); ctx.moveTo(tp2.x, tp2.y); ctx.lineTo(tipP.x, tipP.y); ctx.stroke(); }
+      if (!tipP || !rootP) continue;
+      ctx.strokeStyle = '#26272a';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(rootP.x, rootP.y); ctx.lineTo(tipP.x, tipP.y); ctx.stroke();
+      if (tp2) { ctx.strokeStyle = '#ffd34d'; ctx.beginPath(); ctx.moveTo(tp2.x, tp2.y); ctx.lineTo(tipP.x, tipP.y); ctx.stroke(); }
     }
   }
+  ctx.restore();
 }
 
 /** The aircraft's shadow on the ground, cast along the sun, softened with height. */

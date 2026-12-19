@@ -11,7 +11,7 @@ import { bankAngle, pitchAngle, stallMargin } from './flight-model.js';
 import { drawPanel } from './panel.js';
 import { crabAngle } from './wind.js';
 import { DEG, M_TO_FT, MS_TO_KT, clamp, headingOf, length } from './vector-math.js';
-import { fitText, registerBox } from './ui-fit.js';
+import { fitText, registerBanner, registerBox } from './ui-fit.js';
 
 export const PANEL_H = 120;
 const GOLD = '#ffc23d';
@@ -98,7 +98,8 @@ function speedTape(ctx, x, y, w, h, kt, gateWin) {
     const yy = mid - (v - kt) * pxPer;
     ctx.strokeStyle = '#e9f1f6'; ctx.lineWidth = v % 10 === 0 ? 2 : 1;
     ctx.beginPath(); ctx.moveTo(x + w - (v % 10 === 0 ? 18 : 10), yy); ctx.lineTo(x + w, yy); ctx.stroke();
-    if (v % 20 === 0 && v >= 0) text(ctx, String(v), x + w - 22, yy, 16, '#e9f1f6', 'right');
+    // Only labels inside the tape window are drawn (the clip would hide the rest anyway).
+    if (v % 20 === 0 && v >= 0 && yy > y + 6 && yy < y + h - 6) text(ctx, String(v), x + w - 22, yy, 16, '#e9f1f6', 'right');
   }
   ctx.restore();
   ctx.fillStyle = '#0b1117';
@@ -131,10 +132,13 @@ function altTape(ctx, x, y, w, h, ft, gateAlt) {
     const yy = mid - (v - ft) * pxPer;
     ctx.strokeStyle = '#e9f1f6'; ctx.lineWidth = v % 100 === 0 ? 2 : 1;
     ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + (v % 100 === 0 ? 18 : 10), yy); ctx.stroke();
-    if (v % 200 === 0 && v >= 0) text(ctx, String(v), x + 22, yy, 16, '#e9f1f6', 'left');
+    if (v % 200 === 0 && v >= 0 && yy > y + 6 && yy < y + h - 6) text(ctx, String(v), x + 22, yy, 16, '#e9f1f6', 'left');
   }
   ctx.restore();
-  text(ctx, 'DECK', x - 4, clamp(deckY, y + 10, y + h - 10), 12, '#ff8a7a', 'right');
+  const dy = clamp(deckY, y + 10, y + h - 10);
+  ctx.fillStyle = 'rgba(26,18,12,0.72)';
+  ctx.fillRect(x - 42, dy - 8, 40, 16);
+  text(ctx, 'DECK', x - 5, dy, 12, '#ff8a7a', 'right');
   ctx.fillStyle = '#0b1117';
   ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
   ctx.beginPath();
@@ -197,6 +201,8 @@ function objectives(ctx, run, x, y, w) {
     const name = (r?.name ?? (current && run.figure ? run.figure.name : nameOf(run, i))).toUpperCase();
     text(ctx, name, x + 33, yy, 15, current ? '#fff' : r ? '#dfe8ee' : '#aab6bf');
     if (r) text(ctx, `+${r.points} CR`, x + w - 10, yy, 15, r.points > 0 ? GOLD : '#ff8a7a', 'right');
+    else if (current && run.phase === 'figure') text(ctx, 'SCORING', x + w - 10, yy, 13, GOLD, 'right');
+    else if (current && run.phase === 'transit') text(ctx, `NEXT · K${kOf(run, i)}`, x + w - 10, yy, 13, GOLD, 'right');
     else text(ctx, `K${kOf(run, i)}`, x + w - 10, yy, 14, '#8fa2ad', 'right');
   });
   const total = run.results.reduce((a, r) => a + r.points, 0);
@@ -324,12 +330,21 @@ function windBlock(ctx, run, x, y, w) {
 
 // ---------------------------------------------------------------- centre
 
-function callouts(ctx, run, W) {
+/** The visible callout and its banner rectangle, or null. */
+function calloutBanner(run, W) {
   const list = run.callouts;
-  if (!list.length) return;
+  if (!list.length) return null;
   const c = list[list.length - 1];
   const age = run.t - c.t;
   const alpha = clamp(Math.min(age * 6, (c.life - age) * 2), 0, 1);
+  if (alpha <= 0) return null;
+  return { c, alpha, x: W / 2 - 330, y: 128 - 34, w: 660, h: c.sub ? 92 : 68 };
+}
+
+function callouts(ctx, run, W) {
+  const ban = calloutBanner(run, W);
+  if (!ban) return;
+  const { c, alpha } = ban;
   ctx.save();
   ctx.globalAlpha = alpha;
   const color = c.tone === 'red' ? '#ff5a48' : c.tone === 'amber' ? '#ffb13b' : GOLD;
@@ -340,7 +355,8 @@ function callouts(ctx, run, W) {
   g.addColorStop(0.8, 'rgba(10,8,4,0.6)');
   g.addColorStop(1, 'rgba(10,8,4,0)');
   ctx.fillStyle = g;
-  ctx.fillRect(W / 2 - 330, y - 34, 660, c.sub ? 92 : 68);
+  ctx.fillRect(ban.x, ban.y, ban.w, ban.h);
+  registerBanner('callout banner', ban.x, ban.y, ban.w, ban.h);
   outlined(ctx, c.text, W / 2, y, 48, color);
   if (c.sub) outlined(ctx, c.sub, W / 2, y + 40, 20, '#fff');
   ctx.restore();
@@ -460,16 +476,32 @@ export function drawTraceOverlay(ctx, res, x, y, w, h) {
 }
 
 /** World-pinned label with a leader line. */
-export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width) {
+export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, banner = null, placed = []) {
   if (!at) return;
   ctx.font = `bold 15px ${FONT}`;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
   const h = lines.length * 19 + 8;
-  // Keep the label in the clear middle of the screen: off the side columns and the tapes.
+  // Keep the label in the clear middle of the screen: off the side columns and the tapes,
+  // and never under the callout banner (it drops below the banner instead).
   let y = clamp(at.y - 26, 96 + h, 560);
-  const nearTapes = y - h < 570 && y > 180;
-  const lo = (nearTapes ? 420 : 292) + w / 2, hi = W - (nearTapes ? 414 : 292) - w / 2;
-  const x = clamp(at.x, lo, hi);
+  if (banner && y - h < banner.y + banner.h + 4 && y > banner.y - 4) y = Math.min(560, banner.y + banner.h + 6 + h);
+  // Off the tapes when level with them; never on a label already placed this frame (step
+  // down below it, or leave this one out).
+  const xFor = (yy) => {
+    const nearTapes = yy - h < 570 && yy > 180;
+    return clamp(at.x, (nearTapes ? 420 : 292) + w / 2, W - (nearTapes ? 414 : 292) - w / 2);
+  };
+  const hitAt = (xx, yy) => placed.find((r) => xx - w / 2 < r.x + r.w + 4 && xx + w / 2 > r.x - 4 && yy - h < r.y + r.h + 4 && yy > r.y - 4);
+  let x = xFor(y);
+  for (let tries = 0; ; tries++) {
+    const hit = hitAt(x, y);
+    if (!hit) break;
+    if (tries === 3) return;
+    y = hit.y + hit.h + 8 + h;
+    if (y > 600) return;
+    x = xFor(y);
+  }
+  placed.push({ x: x - w / 2, y: y - h, w, h });
   ctx.strokeStyle = color; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(x, y); ctx.stroke();
   ctx.fillStyle = 'rgba(26,18,12,0.78)';
@@ -501,10 +533,12 @@ export function drawHud(ctx, run, W, H, view) {
   const r = hudReadings(run);
   const gate = run.figure && run.phase === 'transit' ? run.figure.gate : null;
   const card = verdictCardVisible(run) ? { x0: W / 2 - 160, x1: W / 2 + 160, y0: 186, y1: 376 } : null;
+  const banner = calloutBanner(run, W);
+  const placed = [];
   for (const p of view.pins) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
-    pinLabel(ctx, p.at, p.lines, p.color);
+    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed);
   }
   headingRibbon(ctx, W / 2, 8, 420, r.heading);
   speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
@@ -521,8 +555,16 @@ export function drawHud(ctx, run, W, H, view) {
   registerBox('smoke status', W - 396, 522, 84, 26);
   text(ctx, run.smokeOn ? 'SMOKE ON' : 'SMOKE OFF', W - 354, 535, 14, run.smokeOn ? '#111' : '#cfd9e0', 'center');
   // Phase line under the heading ribbon.
-  const phase = run.phase === 'figure' ? `FLYING · ${run.figure.name.toUpperCase()}` : run.phase === 'transit' ? `TURNAROUND · NEXT GATE ${Math.round(view.gateDist ?? 0)} M` : run.phase === 'approach' ? 'LANDING · RUNWAY ' + (run.landing?.dir > 0 ? '09' : '27') : run.phase.toUpperCase();
-  if (!run.decision) text(ctx, phase, W / 2, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
+  const phase = run.phase === 'figure' ? `SCORING FIGURE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()} · SMOKE ${run.smokeOn ? 'ON' : 'OFF'}` : run.phase === 'transit' ? `TURNAROUND · GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()} IN ${Math.round(view.gateDist ?? 0)} M · SMOKE ${run.smokeOn ? 'ON' : 'OFF'}` : run.phase === 'approach' ? 'LANDING · RUNWAY ' + (run.landing?.dir > 0 ? '09' : '27') : run.phase.toUpperCase();
+  if (!run.decision) {
+    // On a plate, so it reads over smoke and sky alike.
+    ctx.font = `bold 15px ${FONT}`;
+    const pw = Math.min(ctx.measureText(phase).width + 24, 600);
+    ctx.fillStyle = 'rgba(26,18,12,0.7)';
+    ctx.fillRect(W / 2 - pw / 2, H - PANEL_H - 26, pw, 23);
+    registerBox('status line', W / 2 - pw / 2, H - PANEL_H - 26, pw, 23);
+    text(ctx, phase, W / 2, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
+  }
 
   const colW = 268;
   showCard(ctx, run, 12, 12, colW);

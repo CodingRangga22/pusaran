@@ -13,7 +13,7 @@ import { css, hazed, mix, rgb, shade } from './color.js';
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
-const SMOKE_DRAW_WIDTH = 1.7; // the ribbon is drawn at the same larger-than-life scale as the aircraft
+const SMOKE_DRAW_WIDTH = 2.1; // the ribbon is drawn at the same larger-than-life scale as the aircraft
 
 /** Static scenery for a show, built once from its seed, its venue's terrain and its light. */
 export function createScene(show, seed) {
@@ -764,19 +764,42 @@ export function drawGate(ctx, P, gate, label, active) {
   return top ? { x: top.x, y: top.y, label } : null;
 }
 
-/** The ideal trace as a dotted ghost, brighter near the aircraft's progress. */
+/**
+ * The ideal trace: a dashed cyan line along the figure, bright ahead of the aircraft and
+ * faint behind it. Returns a point on the line a little ahead, for its "IDEAL LINE" label.
+ */
 export function drawIdealTrace(ctx, P, figure, progress) {
   const pts = figure.points;
-  for (let i = 0; i < pts.length; i += 3) {
-    const p = P.project(fromShow(pts[i]));
-    if (!p) continue;
-    const r = clamp((0.9 * P.focal) / p.z, 1.6, 6);
+  const proj = pts.map((q) => {
+    const p = P.project(fromShow(q));
+    return p && p.z > 10 ? p : null; // close to the camera the line would balloon
+  });
+  ctx.save();
+  ctx.lineCap = 'round';
+  const step = 2;
+  for (let i = 0; i + step < pts.length; i += step * 2) {
+    const A = proj[i], B = proj[i + step];
+    if (!A || !B) continue;
     const ahead = i >= progress;
-    ctx.fillStyle = ahead ? 'rgba(170,240,255,0.92)' : 'rgba(170,240,255,0.35)';
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-    ctx.fill();
+    const w = clamp((0.7 * P.focal) / ((A.z + B.z) / 2), 1.5, 4);
+    ctx.strokeStyle = ahead ? 'rgba(20,60,80,0.35)' : 'rgba(20,60,80,0.12)';
+    ctx.lineWidth = w + 2;
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+    ctx.strokeStyle = ahead ? 'rgba(170,240,255,0.95)' : 'rgba(170,240,255,0.3)';
+    ctx.lineWidth = w;
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
   }
+  ctx.restore();
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  // Label the line ahead of the aircraft if it is on screen, else wherever it shows.
+  const order = [];
+  for (let i = Math.floor(progress) + 20; i < pts.length; i += 2) order.push(i);
+  for (let i = Math.min(pts.length - 1, Math.floor(progress) + 19); i >= 0; i -= 2) order.push(i);
+  for (const i of order) {
+    const p = proj[i];
+    if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 230) return { x: p.x, y: p.y };
+  }
+  return null;
 }
 
 /** The ribbon-cut masts: two poles across the line with a striped ribbon, or its cut ends. */
@@ -823,7 +846,7 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
   const L = scene.light;
   const night = Boolean(L.night);
   const body = night ? [255, 238, 214] : mix([246, 244, 240], rgb('#ffe2c0'), 0.25 * L.warm);
-  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [150, 146, 150], 0.55);
+  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [118, 112, 118], 0.7); // shaded side, for contrast against a pale sky
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -836,8 +859,8 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     for (const q of strand) {
       const p = P.project(q.pos);
       if (!p) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      const near = smoothstep(4, 26, p.z); // smoke the camera flies through would fill the screen
-      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 70);
+      const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
+      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 60);
       if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
       pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near });
     }
@@ -865,8 +888,8 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     }
   };
   // Body into the offscreen layer, then composited blurred: soft edges, no seams.
-  for (const b of bands) paint(sc, b, 1.25, under, 0.32, 0.22);
-  for (const b of bands) paint(sc, b, 1.0, body, 0.7);
+  for (const b of bands) paint(sc, b, 1.25, under, 0.55, 0.22);
+  for (const b of bands) paint(sc, b, 1.0, body, 0.86);
   ctx.save();
   if (clip.length) {
     ctx.beginPath();

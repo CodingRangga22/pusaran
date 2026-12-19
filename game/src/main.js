@@ -194,12 +194,14 @@ export function renderFlying(run, scene, cam) {
         const ft = g.altWin.map((v) => Math.round(v * M_TO_FT));
         if (at) pins.push({ at, lines: [`GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()}`, `${kt[0]}–${kt[1]} KT · ${ft[0]}–${ft[1]} FT`] });
       }
-      drawIdealTrace(ctx, P, run.figure, run.phase === 'figure' ? run.progress : 0);
+      const ideal = drawIdealTrace(ctx, P, run.figure, run.phase === 'figure' ? run.progress : 0);
       const next = nextGatePreview(run);
       if (next) {
         const at = drawGate(ctx, P, next.gate, '', false);
         if (at) pins.push({ at, lines: [`NEXT GATE ${run.figIndex + 2}/${run.figureIds.length}`, `${next.name.toUpperCase()} · ${next.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)).join('–')} KT`], color: '#ffd98a' });
       }
+      // The dashed cyan line is labelled, last, so the gate labels win any clash.
+      if (ideal) pins.push({ at: ideal, lines: ['IDEAL LINE'], color: '#aaf0ff' });
     }
   }
   if (run.phase === 'approach') {

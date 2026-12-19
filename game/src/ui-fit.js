@@ -6,12 +6,24 @@
 
 let boxes = [];
 let problems = [];
+let banners = [];
+let texts = [];
 const PAD = 3;
 
 /** Start a new frame: forget last frame's boxes and problems. */
 export function resetFit() {
   boxes = [];
   problems = [];
+  banners = [];
+  texts = [];
+}
+
+/**
+ * A banner (the gold callout) drawn over the scene: nothing may sit under it. Every box
+ * and every label of the frame that overlaps a banner is an overflow problem.
+ */
+export function registerBanner(name, x, y, w, h) {
+  banners.push({ name, x, y, w, h });
 }
 
 /** A panel, card or button the text inside it must stay within. */
@@ -71,8 +83,17 @@ export function fitText(ctx, s, x, y, size, align, font) {
     const b = bounds(ctx, s, x, y, used, align);
     if (b.x < 0 || b.x + b.w > ctx.canvas.width) problems.push({ text: s, box: 'screen', why: 'off the screen edge', over: 0 });
   }
+  texts.push({ text: s, b: bounds(ctx, s, x, y, used, align) });
   ctx.fillText(s, x, y);
   return used;
 }
 
-export const fitProblems = () => problems.slice();
+/** This frame's problems, with anything under a banner added. */
+export function fitProblems() {
+  const out = problems.slice();
+  for (const ban of banners) {
+    for (const o of boxes) if (overlaps(o, ban)) out.push({ text: o.name, box: ban.name, why: 'sits under the banner', over: 0 });
+    for (const t of texts) if (overlaps(t.b, ban)) out.push({ text: t.text, box: ban.name, why: 'sits under the banner', over: 0 });
+  }
+  return out;
+}
