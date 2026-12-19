@@ -56,7 +56,12 @@ for (const s of shots) {
   const problems = m ? JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')) : null;
   if (!problems) { fitFails++; console.log(`FAIL ${s.name}: no fit report (the shot did not finish)`); continue; }
   if (problems.length) fitFails++;
-  console.log(`${problems.length ? 'FAIL' : 'PASS'} ${s.name} <- ${s.query}${extra ? ` +${extra}` : ''} · overflow ${problems.length}`);
+  const a = stdout.match(/data-aircraft="([^"]*)"/);
+  const box = a ? JSON.parse(a[1].replace(/&quot;/g, '"')) : null;
+  const pv = stdout.match(/data-prev="([^"]*)"/);
+  if (pv) console.log(`   last figure: ${pv[1].replace(/&quot;/g, '"')}`);
+  const size = box ? ` · aircraft ${Math.round(box.w)}x${Math.round(box.h)} at ${Math.round(box.x)},${Math.round(box.y)}` : '';
+  console.log(`${problems.length ? 'FAIL' : 'PASS'} ${s.name} <- ${s.query}${extra ? ` +${extra}` : ''} · overflow ${problems.length}${size}`);
   for (const p of problems.slice(0, 8)) console.log(`   "${p.text}" in ${p.box}: ${p.why}${p.over ? ` by ${p.over} px` : ''}`);
 }
 server.close();

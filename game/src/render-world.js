@@ -9,7 +9,11 @@ import { BOX, CROWD_LINE_Z, RUNWAY, SHOW_AXIS_Z, fromShow } from './display-box.
 import { DEFAULT_TERRAIN, coastZ } from './terrain.js';
 import { showLight } from './shows.js';
 import { makeRng, hashSeed } from './random.js';
-import { css, hazed, mix, rgb, shade } from './color.js';
+import { css, hazed as hazedRaw, mix, rgb, shade } from './color.js';
+
+// A clear-air venue (light.clear) carries its colours further before the haze takes them.
+let HAZE_K = 1;
+const hazed = (c, haze, dist, scale) => hazedRaw(c, haze, dist * HAZE_K, scale);
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
@@ -27,9 +31,12 @@ export function createScene(show, seed) {
   const town = T.town ? { ...T.town, z: coast(T.town.x) - 70 } : null;
   const nearTown = (x, z, pad = 0) => town && Math.abs(x - town.x) < 260 * town.size + pad && z > town.z - 240 * town.size - pad;
   const airfield = (x, z) => (Math.abs(x) < 1050 && z > 90 && z < 640) || (Math.abs(x) < 950 && z > -260 && z < 120);
+  // A clear-air venue keeps its fields green (gardens, palms, rice) rather than harvest tan.
   const fieldTints = T.terraces
     ? [[0.9, 1.12, 0.85], [0.8, 1.05, 0.95], [1.0, 1.18, 0.8], [0.85, 1.0, 1.05], [1.1, 1.15, 0.75]]
-    : [[0.95, 1.05, 0.8], [1.15, 1.05, 0.7], [0.85, 0.95, 0.75], [1.25, 1.1, 0.75], [0.8, 0.9, 0.7], [1.05, 1.12, 0.85]];
+    : light.clear
+      ? [[0.85, 1.08, 0.75], [1.0, 1.15, 0.6], [0.7, 0.95, 0.7], [1.1, 1.12, 0.6], [0.8, 1.02, 0.85], [0.95, 1.2, 0.7]]
+      : [[0.95, 1.05, 0.8], [1.15, 1.05, 0.7], [0.85, 0.95, 0.75], [1.25, 1.1, 0.75], [0.8, 0.9, 0.7], [1.05, 1.12, 0.85]];
   const fields = [];
   for (let x = -4200; x < 4200; x += 300) {
     for (let z = -3000; z < 1600; z += 260) {
@@ -225,7 +232,8 @@ function drawSky(ctx, P, scene, W, H) {
 function drawClouds(ctx, P, scene) {
   const L = scene.light;
   const lightC = L.night ? [70, 74, 100] : mix([255, 252, 245], rgb('#ffd6a0'), 0.35 * L.warm);
-  const shadowC = L.night ? [30, 34, 54] : mix(rgb(L.sky[1]), [90, 100, 130], 0.4);
+  // In clear air the shaded side stays a warm cream, so no grey sits in the sky.
+  const shadowC = L.night ? [30, 34, 54] : L.clear ? mix(lightC, [236, 206, 172], 0.6) : mix(rgb(L.sky[1]), [90, 100, 130], 0.4);
   const list = scene.clouds.map((c) => ({ c, d: P.depth(c.pos) })).filter((x) => x.d > 100).sort((a, b) => b.d - a.d);
   for (const { c } of list) {
     for (const puff of c.puffs) {
@@ -287,7 +295,8 @@ function drawSkyline(ctx, P, scene) {
       if (t && b) { top.push(t); bottom.push(b); }
     }
     if (top.length < 2) continue;
-    const col = mix(shade(base, layer.tone * 1.25), hazeC, layer.fade);
+    const fade = layer.fade * (1 - 0.7 * (L.clear ?? 0));
+    const col = layer.volcano != null && L.clear ? mix(rgb('#5b5046'), hazeC, fade) : mix(shade(base, layer.tone * 1.25), hazeC, fade);
     ctx.fillStyle = css(col);
     ctx.beginPath();
     ctx.moveTo(top[0].x, top[0].y);
@@ -308,7 +317,7 @@ function drawVolcanoDetail(ctx, P, scene, col, VAZ) {
   const foot = at(VAZ + sunSide * 15, 0.3);
   const footIn = at(VAZ + sunSide * 3, 0.3);
   if (peak && foot && footIn) {
-    ctx.fillStyle = css(mix(col, rgb('#ffcf99'), 0.22 * L.warm + 0.05));
+    ctx.fillStyle = css(mix(col, rgb('#f2a964'), L.clear ? 0.5 : 0.22 * L.warm + 0.05));
     ctx.beginPath();
     ctx.moveTo(peak.x, peak.y);
     ctx.lineTo(foot.x, foot.y);
@@ -774,7 +783,7 @@ export function drawGate(ctx, P, gate, label, active) {
  * The ideal trace: a dashed cyan line along the figure, bright ahead of the aircraft and
  * faint behind it. Returns a point on the line a little ahead, for its "IDEAL LINE" label.
  */
-export function drawIdealTrace(ctx, P, figure, progress) {
+export function drawIdealTrace(ctx, P, figure, progress, keepOff = null) {
   const pts = figure.points;
   const proj = pts.map((q) => {
     const p = P.project(fromShow(q));
@@ -803,40 +812,49 @@ export function drawIdealTrace(ctx, P, figure, progress) {
   for (let i = Math.min(pts.length - 1, Math.floor(progress) + 19); i >= 0; i -= 2) order.push(i);
   for (const i of order) {
     const p = proj[i];
-    if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 230) return { x: p.x, y: p.y };
+    if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 230 && farFrom(p, keepOff)) return { x: p.x, y: p.y };
   }
   return null;
 }
+
+/** True if screen point p is outside the circle keepOff {x, y, r} (or there is none). */
+const farFrom = (p, k) => !k || Math.hypot(p.x - k.x, p.y - k.y) > k.r;
 
 /**
  * The rival's best line through the figure: a faint pink ghost beside the ideal trace,
  * thin and continuous so it never reads as the dashed line you are scored against.
  * Returns a point on it for its label, or null.
  */
-export function drawGhostTrace(ctx, P, points) {
-  const proj = points.map((q) => {
+export function drawGhostTrace(ctx, P, points, keepOff = null) {
+  // The rival's past run as ONE clean dashed line: of the stretches that stay on screen and
+  // clear of the camera, only the longest is drawn, so it never breaks into scribbles.
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const runs = [];
+  let cur = [];
+  for (const q of points) {
     const p = P.project(fromShow(q));
-    return p && p.z > 10 ? p : null;
-  });
+    if (p && p.z > 30 && p.x > -40 && p.x < W + 40 && p.y > -40 && p.y < H + 40) cur.push(p);
+    else if (cur.length) { runs.push(cur); cur = []; }
+  }
+  if (cur.length) runs.push(cur);
+  const len = (r) => r.reduce((a, p, i) => a + (i ? Math.hypot(p.x - r[i - 1].x, p.y - r[i - 1].y) : 0), 0);
+  const line = runs.reduce((best, r) => (len(r) > len(best) ? r : best), []);
+  if (line.length < 2) return null;
   ctx.save();
-  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  for (const [lw, col] of [[5, 'rgba(60,20,50,0.22)'], [2.4, 'rgba(255,154,213,0.8)']]) {
+  ctx.lineCap = 'butt'; ctx.lineJoin = 'round';
+  ctx.setLineDash([12, 9]);
+  for (const [lw, col] of [[4.5, 'rgba(10,24,52,0.35)'], [2.4, 'rgba(120,170,255,0.95)']]) {
     ctx.strokeStyle = col; ctx.lineWidth = lw;
     ctx.beginPath();
-    let pen = false;
-    for (const p of proj) {
-      if (!p) { pen = false; continue; }
-      if (!pen) { ctx.moveTo(p.x, p.y); pen = true; } else ctx.lineTo(p.x, p.y);
-    }
+    line.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)));
     ctx.stroke();
   }
   ctx.restore();
-  const W = ctx.canvas.width, H = ctx.canvas.height;
-  for (let i = proj.length - 1; i >= 0; i -= 3) {
-    const p = proj[i];
-    if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 240) return { x: p.x, y: p.y };
+  let best = null;
+  for (const p of line) {
+    if (p.x > 420 && p.x < W - 420 && p.y > 200 && p.y < H - 150 && farFrom(p, keepOff) && (!best || p.x < best.x)) best = { x: p.x, y: p.y };
   }
-  return null;
+  return best;
 }
 
 /** The ribbon-cut masts: two poles across the line with a striped ribbon, or its cut ends. */
@@ -882,8 +900,10 @@ let smokeLayer = null;
 export function drawSmoke(ctx, P, strands, scene, clip = []) {
   const L = scene.light;
   const night = Boolean(L.night);
-  const body = night ? [255, 238, 214] : mix([246, 244, 240], rgb('#ffe2c0'), 0.25 * L.warm);
-  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [104, 98, 108], 0.85); // shaded side, for contrast against a pale sky
+  // Warm white, opaque at the nozzle: the brightest thing in the sky. The underside is a warm
+  // cream, never grey, so the ribbon keeps an edge against a pale sky without dirtying it.
+  const body = night ? [255, 238, 214] : mix([255, 252, 246], rgb('#fff0d8'), 0.3 * L.warm);
+  const under = night ? [150, 130, 170] : [222, 190, 150];
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -896,10 +916,12 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     for (const q of strand) {
       const p = P.project(q.pos);
       if (!p) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
-      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 60);
+      const near = smoothstep(4, 18, p.z); // smoke the camera flies through would fill the screen
+      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 42);
       if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near, age: q.age });
+      // Opaque at the nozzle, gone after twenty seconds: only the figure being flown reads.
+      const fade = clamp(1 - q.age / 20, 0, 1) ** 1.3;
+      pts.push({ x: p.x, y: p.y, hw, a: fade * near, age: q.age });
     }
     if (pts.length > 1) bands.push(pts);
   }
@@ -934,8 +956,8 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     }
   };
   // Body into the offscreen layer, then composited blurred: soft edges, no seams.
-  for (const b of bands) paint(sc, b, 1.25, under, 0.72, 0.24);
-  for (const b of bands) paint(sc, b, 1.0, body, 0.86);
+  for (const b of bands) paint(sc, b, 1.2, under, 0.5, 0.22);
+  for (const b of bands) paint(sc, b, 1.0, body, 1);
   ctx.save();
   if (clip.length) {
     ctx.beginPath();
@@ -947,7 +969,7 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
   ctx.drawImage(smokeLayer, 0, 0);
   ctx.filter = 'none';
   // The sunlit core along the upper side of the band.
-  for (const b of bands) paint(ctx, b, 0.42, [255, 255, 255], night ? 0.5 : 0.42, -0.25);
+  for (const b of bands) paint(ctx, b, 0.5, [255, 255, 255], night ? 0.5 : 0.7, -0.2);
   if (night) {
     ctx.globalCompositeOperation = 'lighter';
     for (const b of bands) paint(ctx, b, 0.9, [255, 170, 90], 0.12);
@@ -975,6 +997,7 @@ function drawNightGround(ctx, P, scene) {
 
 /** Everything behind the aircraft: sky, skyline, ground, airfield, scenery, night lights. */
 export function drawWorld(ctx, P, scene, W, H) {
+  HAZE_K = 1 - 0.65 * (scene.light.clear ?? 0);
   const hz = drawSky(ctx, P, scene, W, H);
   drawClouds(ctx, P, scene);
   drawSkyline(ctx, P, scene);

@@ -82,20 +82,21 @@ export function scoreFigure(figure, record, gatePass, seed) {
     let back = 0;
     for (const s of aligned) back += nearest(ideal, s).d;
     chamfer = 0.5 * (sum / ideal.length + back / aligned.length);
-    shapeQ = clamp(1 - chamfer / (0.13 * figure.size), 0, 1);
+    shapeQ = clamp(1 - chamfer / (0.1 * figure.size), 0, 1);
     ratio = extent(smoked) / Math.max(extent(ideal), 1);
     sizeQ = clamp(1 - Math.abs(Math.log(ratio)) * 2.2, 0, 1);
     du = cf.u - ci.u;
     centreQ = clamp(1 - Math.abs(du) / 260, 0, 1);
     for (const s of smoked) drift += Math.abs(s.w - ideal[nearest(ideal, s).idx].w);
     drift /= smoked.length;
-    axisQ = clamp(1 - drift / 85, 0, 1);
+    axisQ = clamp(1 - drift / 45, 0, 1);
     coverQ = covered / ideal.length;
   }
 
   const parts = { shape: shapeQ, size: sizeQ, centre: centreQ, axis: axisQ, cover: coverQ };
   let base = 0;
-  for (const [k, q] of Object.entries(parts)) base += WEIGHTS[k] * q * 10;
+  // Judges deduct steeply: a term at 0.95 is already half a mark down, as on a real panel.
+  for (const [k, q] of Object.entries(parts)) base += WEIGHTS[k] * q * q * 10;
   const lossText = {
     shape: `trace off shape (${Math.round(chamfer)} m avg)`,
     size: `flown ${Math.round(ratio * 100)}% of ideal size`,
@@ -104,7 +105,7 @@ export function scoreFigure(figure, record, gatePass, seed) {
     cover: smoked.length < 6 ? 'no smoke: judges saw nothing' : `smoke covered ${Math.round(coverQ * 100)}%`,
   };
   for (const [k, q] of Object.entries(parts)) {
-    const pts = WEIGHTS[k] * (1 - q) * 10;
+    const pts = WEIGHTS[k] * (1 - q * q) * 10;
     if (pts >= 0.2) losses.push({ what: k.toUpperCase(), pts, detail: lossText[k] });
   }
 

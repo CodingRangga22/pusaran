@@ -8,6 +8,8 @@ let boxes = [];
 let problems = [];
 let banners = [];
 let texts = [];
+let actors = [];
+let solids = [];
 const PAD = 3;
 
 /** Start a new frame: forget last frame's boxes and problems. */
@@ -16,6 +18,21 @@ export function resetFit() {
   problems = [];
   banners = [];
   texts = [];
+  actors = [];
+  solids = [];
+}
+
+/** The aircraft (or another actor) on screen: no panel, tape, label or banner may touch it,
+ *  and no part of it may run off the frame. */
+export function registerActor(name, box, W, H) {
+  if (!box) return;
+  actors.push({ name, ...box });
+  if (box.x < 0 || box.y < 0 || box.x + box.w > W || box.y + box.h > H) problems.push({ text: name, box: 'screen', why: 'is cut by the frame edge', over: 0 });
+}
+
+/** A HUD panel or tape that has no text box of its own (tapes, heading ribbon, gauge strip). */
+export function registerSolid(name, x, y, w, h) {
+  solids.push({ name, x, y, w, h });
 }
 
 /**
@@ -91,6 +108,9 @@ export function fitText(ctx, s, x, y, size, align, font) {
 /** This frame's problems, with anything under a banner added. */
 export function fitProblems() {
   const out = problems.slice();
+  for (const a of actors) {
+    for (const o of [...boxes, ...solids, ...banners]) if (overlaps(a, o)) out.push({ text: a.name, box: o.name, why: 'touches the aircraft', over: 0 });
+  }
   for (const ban of banners) {
     for (const o of boxes) if (overlaps(o, ban)) out.push({ text: o.name, box: ban.name, why: 'sits under the banner', over: 0 });
     for (const t of texts) if (overlaps(t.b, ban)) out.push({ text: t.text, box: ban.name, why: 'sits under the banner', over: 0 });

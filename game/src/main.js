@@ -18,7 +18,7 @@ import { ALL_SHOWS, PROGRAMME_LENGTHS } from './shows.js';
 import { distanceToGate, createShowRun, leadPosition, stepRun } from './show-run.js';
 import { ribbonStrands } from './smoke-trail.js';
 import { prepareShot } from './shots.js';
-import { fitProblems, resetFit } from './ui-fit.js';
+import { fitProblems, registerActor, registerSolid, resetFit } from './ui-fit.js';
 import { MS_TO_KT, M_TO_FT } from './vector-math.js';
 
 const W = 1280, H = 800, DT = 1 / 60;
@@ -186,6 +186,7 @@ export function renderFlying(run, scene, cam) {
   drawAircraftShadow(ctx, P, run.flight, scene);
   const pins = [];
   const rings = [];
+  let ghostAt = null;
   // The gate of the figure in hand (ahead in the turnaround, behind once entered, where the
   // smoke starts) and the next gate, dimmer.
   if (run.figure) {
@@ -196,19 +197,21 @@ export function renderFlying(run, scene, cam) {
       const kt = g.speedWin.map((v) => Math.round(v * MS_TO_KT));
       const ft = g.altWin.map((v) => Math.round(v * M_TO_FT));
       if (at) pins.push({ at, lines: [`GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()}`, `${kt[0]}–${kt[1]} KT · ${ft[0]}–${ft[1]} FT`] });
-      const ideal = drawIdealTrace(ctx, P, run.figure, run.phase === 'figure' ? run.progress : 0);
+      const me = P.project(run.flight.pos);
+      const keepOff = me ? { x: me.x, y: me.y, r: 190 } : null;
+      const ideal = drawIdealTrace(ctx, P, run.figure, run.phase === 'figure' ? run.progress : 0, keepOff);
+      // The next gate is drawn dim; its name and windows live in the side column.
       const next = nextGatePreview(run);
       if (next) {
         const at = drawGate(ctx, P, next.gate, '', false);
         if (at?.box) rings.push(at.box);
-        if (at) pins.push({ at, lines: [`NEXT GATE ${run.figIndex + 2}/${run.figureIds.length}`, `${next.name.toUpperCase()} · ${next.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)).join('–')} KT`], color: '#ffd98a' });
       }
-      // The rival's best line through this figure, faint, beside the ideal.
+      // The rival's best line through this figure: their past run, one dashed blue line.
       const rf = run.rival?.figures[run.figIndex];
-      const ghost = rf ? drawGhostTrace(ctx, P, ghostPoints(run.figure, rf)) : null;
+      const ghost = rf ? drawGhostTrace(ctx, P, ghostPoints(run.figure, rf), keepOff) : null;
       // The dashed cyan line and the ghost are labelled last, so the gate labels win any clash.
       if (ideal) pins.push({ at: ideal, lines: ['IDEAL LINE'], color: '#aaf0ff' });
-      if (ghost) pins.push({ at: ghost, lines: [`${run.rival.name}'S BEST · ${rf.final.toFixed(1)}`], color: '#ff9ad5' });
+      if (ghost) ghostAt = ghost;
     }
   }
   if (run.phase === 'approach') {
@@ -225,11 +228,15 @@ export function renderFlying(run, scene, cam) {
   const lead = leadPosition(run);
   if (lead) drawLeadAircraft(ctx, P, lead, scene, run.t);
   drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H));
-  if (cam.mode !== 'cockpit') drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut);
+  const plane = cam.mode !== 'cockpit' ? drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut) : null;
   if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
   if (cam.mode === 'cockpit') drawCockpitFrame();
-  const view = { pins, rings, gateDist: distanceToGate(run), lead: Boolean(lead) };
+  const view = { pins, rings, plane, ghostAt, next: nextGateInfo(run), gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
+  // Layout assert: the aircraft clear of every panel, tape and label, and inside the frame.
+  hudPanels(run, W, H).forEach((r, i) => registerSolid(`hud panel ${i}`, r.x, r.y, r.w, r.h));
+  registerActor('aircraft', plane, W, H);
+  state.aircraftBox = plane;
   state.regions = [];
   if (hud.decision && run.decision) {
     for (const b of hud.decision.buttons) state.regions.push({ x: b.x, y: b.y, w: b.w, h: b.h, action: { type: 'choice', key: b.key } });
@@ -252,6 +259,19 @@ export function renderFlying(run, scene, cam) {
 
 let previewCache = { key: '', fig: null };
 /** The entry gate of the figure after this one, placed the way the sequence will fly it. */
+/** The next gate to fly, for the side column: the one ahead in a turnaround, else the next figure's. */
+function nextGateInfo(run) {
+  if (!run.figure || (run.phase !== 'transit' && run.phase !== 'figure')) return null;
+  const fig = run.phase === 'transit' ? run.figure : nextGatePreview(run);
+  if (!fig) return null;
+  const n = run.figIndex + (run.phase === 'transit' ? 1 : 2);
+  return {
+    n, of: run.figureIds.length, name: fig.name.toUpperCase(),
+    kt: fig.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)),
+    ft: fig.gate.altWin.map((v) => Math.round(v * M_TO_FT)),
+  };
+}
+
 function nextGatePreview(run) {
   if (run.phase !== 'figure' || run.figIndex + 1 >= run.figureIds.length) return null;
   const key = `${run.show.id}:${run.figIndex}:${run.figureIds[run.figIndex + 1]}`;
@@ -312,6 +332,8 @@ if (params.has('shot')) {
   report.id = 'fit-report';
   report.style.display = 'none';
   report.textContent = JSON.stringify(fit);
+  if (state.aircraftBox) report.dataset.aircraft = JSON.stringify(state.aircraftBox);
+  if (window.__prev) report.dataset.prev = JSON.stringify(window.__prev);
   document.body.appendChild(report);
   document.title = `SHOT READY · FIT ${fit.length}`;
   window.__shotReady = true;

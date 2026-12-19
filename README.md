@@ -61,7 +61,7 @@ venue, show, length, aircraft or refit on the board, the decision buttons and th
 6. Land on runway 09/27. The landing is graded and its points count.
 7. Every venue has a home display pilot whose best run is already on the board: the HUD
    shows the live gap ("LEADING ARUM BY 46 PTS") and their best line through each figure
-   is drawn as a faint pink ghost beside the ideal trace.
+   is drawn as a dashed blue ghost, labelled from the rival panel.
 
 ## Checks
 

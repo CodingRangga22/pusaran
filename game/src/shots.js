@@ -19,13 +19,32 @@ import { distanceToGate, stepRun } from './show-run.js';
 
 const DT = 1 / 60;
 
+/**
+ * A human hand on the stick: a fixed wobble on pitch and roll of size `slop` (0 = the
+ * autopilot's own clean flying). The judges score what was flown, so a sloppier hand
+ * earns real marks in the 8s instead of the autopilot's 10s.
+ */
+function humanHand(run, input, slop) {
+  if (!slop || run.phase !== 'figure' && run.phase !== 'transit') return input;
+  const t = run.t, c = input.controls;
+  const w = (a, b, ph) => Math.sin(t * a + ph) * 0.6 + Math.sin(t * b + ph * 1.7) * 0.4;
+  return {
+    ...input,
+    controls: {
+      ...c,
+      pitch: c.pitch + slop * w(3.7, 6.3, 0.4),
+      roll: c.roll + slop * 1.4 * w(2.9, 5.3, 2.1),
+    },
+  };
+}
+
 /** Fly the current show with the autopilot until `until(run)` or the show ends. */
-function advance(state, until, settleCamera = true) {
+function advance(state, until, settleCamera = true, slop = 0) {
   const run = state.run;
   const mem = {};
   let guard = 0;
   while (!run.done && !until(run) && guard++ < 200000) {
-    stepRun(run, autopilotInput(run, mem), DT);
+    stepRun(run, humanHand(run, autopilotInput(run, mem), slop), DT);
     if (settleCamera) updateCamera(state.cam, run.flight, DT, run.t);
   }
   return run;
@@ -82,6 +101,18 @@ export function prepareShot(name, seed, k) {
     state.cam.orbit = { yaw: num('yaw', 0.6), pitch: num('pitch', 0.2), dist: num('dist', 40) };
     state.cam.initialised = false;
     updateCamera(state.cam, run.flight, DT, run.t);
+    // ox/oy (metres, across and up the view) slide the aim so the aircraft sits off centre.
+    if (q.has('ox') || q.has('oy')) aim(state.cam, run.flight.pos, run.flight.pos);
+  }
+
+  function aim(cam, target, at) {
+    const base = normalize(sub(target, cam.pos));
+    const bRight = normalize(cross(v3(0, 1, 0), base));
+    const bUp = cross(base, bRight);
+    const look = add(add(at, scale(bRight, num('ox', 0))), scale(bUp, num('oy', 0)));
+    cam.fwd = normalize(sub(look, cam.pos));
+    cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
+    cam.up = cross(cam.fwd, cam.right);
   }
 
   // A framing camera for the cover: set off the figure's plane (yaw from its normal toward
@@ -106,14 +137,8 @@ export function prepareShot(name, seed, k) {
     const cam = state.cam;
     cam.mode = 'orbit';
     cam.pos = addScaled(f.pos, dir, num('dist', 30));
-    // ox/oy (metres, across and up the view) slide the aim so the aircraft sits off centre.
-    const base = normalize(sub(f.pos, cam.pos));
-    const bRight = normalize(cross(v3(0, 1, 0), base));
-    const bUp = cross(base, bRight);
-    const look = add(add(lerpVec(f.pos, c, num('lk', 0)), scale(bRight, num('ox', 0))), scale(bUp, num('oy', 0)));
-    cam.fwd = normalize(sub(look, cam.pos));
-    cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
-    cam.up = cross(cam.fwd, cam.right);
+    // lk looks part way to the curve flown; ox/oy slide the aim off the aircraft.
+    aim(cam, f.pos, lerpVec(f.pos, c, num('lk', 0)));
     cam.fov = num('fov', 62);
   }
 
@@ -137,13 +162,14 @@ export function prepareShot(name, seed, k) {
   if (q.has('back')) { state.cam.chaseBack = num('back', 18); state.cam.chaseUp = num('up', 5); }
   const run = gd > 0
     ? advance(state, (r) => r.phase === 'transit' && r.figIndex === fig && distanceToGate(r) < gd)
-    : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length);
+    : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length, true, num('slop', 0));
   orbitIfAsked(run);
   frameIfAsked(run);
   // Keep the previous figure's real result banner on screen for the cover.
   const prev = run.results[run.results.length - 1];
   if (prev) {
     run.callouts = [{ text: `${prev.onTheLine ? 'ON THE LINE' : prev.verdict} +${prev.points}`, sub: `${prev.name.toUpperCase()} · ${prev.verdict} ${prev.final.toFixed(1)}`, tone: 'gold', t: run.t - 1, life: 10 }];
+    window.__prev = { marks: prev.marks, final: prev.final };
     run.lastResultAt = -99;
   }
   // The cover's counter strip, counted from the game's own data: a smoke trace is one

@@ -1,6 +1,18 @@
 [
-  { "name": "1-cover.jpg", "query": "?shot=cover&seed=1&show=4&len=2&fig=4&at=0.6&cam=frame&yaw=0.9&pitch=0.05&dist=26&side=-1&ox=-1.5&oy=-2" },
-  { "name": "2-decision.jpg", "query": "?shot=decision&seed=1&hidecard=1&cam=orbit&yaw=0.7&pitch=0.15&dist=24" },
-  { "name": "3-verdict.jpg", "query": "?shot=verdict&seed=1" },
-  { "name": "4-programme.jpg", "query": "?shot=programme&seed=1" }
+  {
+    "name": "1-cover.jpg",
+    "query": "?shot=cover&seed=1&show=4&len=2&fig=4&at=0.5&slop=0.6&cam=frame&side=-1&yaw=1.35&pitch=0.05&dist=36&lk=0.1&ox=8&oy=4"
+  },
+  {
+    "name": "2-decision.jpg",
+    "query": "?shot=decision&seed=1&hidecard=1&cam=orbit&yaw=0.7&pitch=0.15&dist=30&oy=-1.6"
+  },
+  {
+    "name": "3-verdict.jpg",
+    "query": "?shot=verdict&seed=1"
+  },
+  {
+    "name": "4-programme.jpg",
+    "query": "?shot=programme&seed=1"
+  }
 ]

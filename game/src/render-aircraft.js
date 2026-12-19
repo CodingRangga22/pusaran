@@ -230,6 +230,15 @@ export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, size
     ctx.stroke();
   }
   if (!propBehind) drawProp(ctx, P, f, toWorld, t, engineOff, blades, len, faces.filter((fc) => fc.paint === 'glass').map((fc) => fc.s));
+  // Screen box of the airframe (prop disc included), for the layout assert.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const fc of faces) for (const p of fc.s) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const p = P.project(toWorld(v3(Math.cos(a), 0.06 + Math.sin(a), 3.36 * len)));
+    if (p) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  }
+  return faces.length ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
 function drawProp(ctx, P, f, toWorld, t, engineOff, blades, L, keepClear) {

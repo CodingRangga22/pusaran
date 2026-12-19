@@ -1,7 +1,7 @@
 // The rival: every venue has a home display pilot whose best run of each show is on the
 // board before you fly. Their marks come from the show's own seed (so they never change),
 // are scored with the same formula as yours (final x K x 2.5), and their best line for
-// each figure is the ideal trace bent by how far off they flew, drawn as a faint ghost.
+// each figure is the ideal trace bent by how far off they flew, drawn as a dashed blue ghost.
 // No DOM here: the HUD and the world renderer read what this returns.
 
 import { FIGURES } from './figure-trace.js';
@@ -27,8 +27,8 @@ export function rivalRun(show, figureIds) {
     const k = FIGURES[id]?.k ?? 10;
     const final = Math.round(Math.min(9.7, Math.max(5.2, skill + rng.range(-1.0, 0.8))) * 10) / 10;
     // How the line wanders: the further off, the bigger the bend.
-    const amp = (10 - final) * 2.6;
-    return { id, final, points: Math.round(final * k * 2.5), amp, f1: rng.range(1.2, 2.6), f2: rng.range(2.5, 4.5), p1: rng.range(0, 6.28), p2: rng.range(0, 6.28) };
+    const amp = (10 - final) * 2.2;
+    return { id, final, points: Math.round(final * k * 2.5), amp, f1: rng.range(0.6, 1.4), f2: rng.range(0.8, 1.8), p1: rng.range(0, 6.28), p2: rng.range(0, 6.28) };
   });
   return { ...pilot, figures, total: figures.reduce((a, f) => a + f.points, 0) };
 }

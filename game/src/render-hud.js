@@ -137,10 +137,6 @@ function altTape(ctx, x, y, w, h, ft, gateAlt) {
     if (v % 200 === 0 && v >= 0 && yy > y + 6 && yy < y + h - 6) text(ctx, String(v), x + 22, yy, 16, '#e9f1f6', 'left');
   }
   ctx.restore();
-  const dy = clamp(deckY, y + 10, y + h - 10);
-  ctx.fillStyle = 'rgba(26,18,12,0.72)';
-  ctx.fillRect(x - 42, dy - 8, 40, 16);
-  text(ctx, 'DECK', x - 5, dy, 12, '#ff8a7a', 'right');
   ctx.fillStyle = '#0b1117';
   ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
   ctx.beginPath();
@@ -395,6 +391,32 @@ function decisionBox(ctx, run, W, H) {
 }
 
 export const RIVAL_H = 64;
+const ENGINE_H = 44;
+const NEXT_H = 66;
+
+/** Throttle, flaps, trim and engine state, in the left column. */
+function engineBox(ctx, run, x, y, w) {
+  const f = run.flight;
+  panelBox(ctx, x, y, w, ENGINE_H, null, 'engine');
+  const status = [run.engineCut ? 'ENGINE OFF' : '', f.flaps > 0 ? 'FLAPS' : '', run.trimOn && !run.engineCut ? 'TRIM' : ''].filter(Boolean).join(' · ');
+  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, x + 10, y + 15, 15, '#fff');
+  bar(ctx, x + 10, y + 28, 110, 8, f.throttle, '#ffc23d');
+  text(ctx, status || 'ENGINE', x + w - 10, y + 15, 13, status ? '#bfe6ff' : '#8fa2ad', 'right');
+  text(ctx, `${Math.round(hudReadings(run).rpm / 10) * 10} RPM`, x + w - 10, y + 32, 12, '#b8c4cc', 'right');
+}
+
+/** The next gate to fly and the hard deck, in the right column. */
+function nextGateBox(ctx, run, x, y, w, next) {
+  panelBox(ctx, x, y, w, NEXT_H, null, 'next gate');
+  const deck = Math.round(BOX.hardDeck * M_TO_FT);
+  if (next) {
+    text(ctx, `NEXT GATE ${next.n}/${next.of} · ${next.name}`, x + 10, y + 16, 14, GOLD);
+    text(ctx, `${next.kt[0]}–${next.kt[1]} KT · ${next.ft[0]}–${next.ft[1]} FT`, x + 10, y + 36, 14, '#fff');
+  } else {
+    text(ctx, run.phase === 'approach' ? 'LANDING' : 'LAST FIGURE · THEN LAND', x + 10, y + 16, 14, GOLD);
+  }
+  text(ctx, `HARD DECK ${deck} FT`, x + 10, y + 55, 12, '#ff8a7a');
+}
 
 /** The rival display pilot: portrait, name and the live gap after the figures flown so far. */
 function rivalBox(ctx, run, x, y, w) {
@@ -423,7 +445,17 @@ function rivalBox(ctx, run, x, y, w) {
   text(ctx, `RIVAL · ${rv.full}`, tx, y + 15, 13, '#ff9ad5');
   const tone = g.n === 0 ? '#fff' : g.gap > 0 ? '#9fe3b0' : g.gap < 0 ? '#ff9c8f' : GOLD;
   text(ctx, g.line, tx, y + 35, 15, tone);
-  text(ctx, `BEST RUN ${rv.total} PTS · GHOST LINE ON`, tx, y + 53, 11, '#b8c4cc', 'left', 'bold');
+  const rf = run.figure && (run.phase === 'figure' || run.phase === 'transit') ? rv.figures[run.figIndex] : null;
+  if (rf) {
+    // The ghost's own label: a dashed blue swatch, the rival's mark for this figure.
+    ctx.save();
+    ctx.setLineDash([7, 5]); ctx.strokeStyle = 'rgba(120,170,255,0.95)'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(tx, y + 53); ctx.lineTo(tx + 22, y + 53); ctx.stroke();
+    ctx.restore();
+    text(ctx, `${rv.name}'S BEST ${rf.final.toFixed(1)} · DASHED LINE`, tx + 28, y + 53, 12, '#9cc2ff');
+  } else {
+    text(ctx, `BEST RUN ${rv.total} PTS`, tx, y + 53, 11, '#b8c4cc', 'left', 'bold');
+  }
   return RIVAL_H;
 }
 
@@ -571,11 +603,13 @@ export function hudPanels(run, W, H) {
     { x: 12, y: 12, w: colW, h: 88 }, { x: 12, y: 108, w: colW, h: oh },
     { x: rx, y: 12, w: colW, h: 76 }, { x: rx, y: 96, w: colW, h: rh }, { x: rx, y: 96 + rh + 8, w: colW, h: 130 }, { x: rx, y: 96 + rh + 146, w: colW, h: 66 },
     { x: W / 2 - 210, y: 8, w: 420, h: 40 }, { x: W / 2 - 38, y: 46, w: 76, h: 34 },
-    { x: 312, y: 186, w: 98, h: 326 }, { x: 314, y: 516, w: 86, h: 52 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
+    { x: 312, y: 186, w: 98, h: 326 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
     { x: 0, y: H - PANEL_H, w: W, h: PANEL_H },
   ];
+  const ey = 108 + oh + 8 + (run.rival ? RIVAL_H + 8 : 0);
   if (run.rival) rects.push({ x: 12, y: 108 + oh + 8, w: colW, h: RIVAL_H });
-  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(108 + oh + 16 + RIVAL_H, H - PANEL_H - 100), w: colW, h: 70 });
+  rects.push({ x: 12, y: ey, w: colW, h: ENGINE_H }, { x: rx, y: 96 + rh + 220, w: colW, h: NEXT_H });
+  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(ey + ENGINE_H + 8, H - PANEL_H - 100), w: colW, h: 70 });
   return rects;
 }
 
@@ -587,21 +621,31 @@ export function drawHud(ctx, run, W, H, view) {
   const card = verdictCardVisible(run) ? { x0: W / 2 - 160, x1: W / 2 + 160, y0: 186, y1: 376 } : null;
   const banner = calloutBanner(run, W);
   const placed = [];
+  // The rival's ghost line is labelled in the rival panel; a leader runs from there to the
+  // line, drawn before the tapes so it passes behind them.
+  // A ghost point hidden under the decision box gets no leader.
+  const under = run.decision && view.ghostAt && Math.abs(view.ghostAt.x - W / 2) < 244 && view.ghostAt.y > H - PANEL_H - 168;
+  if (view.ghostAt && run.rival && !under) {
+    const ly = 108 + (30 + run.figureIds.length * 26 + 34) + 8 + 53;
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(10,24,52,0.6)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(280, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
+    ctx.strokeStyle = '#9cc2ff'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(280, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
+    ctx.fillStyle = '#9cc2ff';
+    ctx.beginPath(); ctx.arc(view.ghostAt.x, view.ghostAt.y, 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
   for (const p of view.pins) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
-    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, view.rings ?? []);
+    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, [...(view.rings ?? []), ...(view.plane ? [view.plane] : [])]);
   }
   headingRibbon(ctx, W / 2, 8, 420, r.heading);
   speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
   altTape(ctx, W - 396, 210, 84, 300, r.ft, gate?.altWin);
-  // Throttle, flaps, smoke status under the speed tape.
-  const status = [run.engineCut ? 'ENGINE OFF' : '', f.flaps > 0 ? 'FLAPS' : '', run.trimOn && !run.engineCut ? 'TRIM' : ''].filter(Boolean).join(' · ');
-  ctx.fillStyle = 'rgba(26,18,12,0.76)'; ctx.fillRect(314, 516, 86, status ? 52 : 34);
-  registerBox('throttle', 314, 516, 86, status ? 52 : 34);
-  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, 318, 528, 15, '#fff');
-  bar(ctx, 318, 538, 78, 7, f.throttle, '#ffc23d');
-  if (status) text(ctx, status, 318, 558, 14, '#bfe6ff');
+  // Smoke status under the altitude tape (throttle and flaps live in the left column).
   ctx.fillStyle = run.smokeOn ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.5)';
   ctx.fillRect(W - 396, 522, 84, 26);
   registerBox('smoke status', W - 396, 522, 84, 26);
@@ -622,12 +666,15 @@ export function drawHud(ctx, run, W, H, view) {
   showCard(ctx, run, 12, 12, colW);
   const oh = objectives(ctx, run, 12, 108, colW);
   rivalBox(ctx, run, 12, 108 + oh + 8, colW);
-  radioBox(ctx, run, 12, Math.max(108 + oh + 16 + RIVAL_H, H - PANEL_H - 100), colW);
+  const ey = 108 + oh + 8 + (run.rival ? RIVAL_H + 8 : 0);
+  engineBox(ctx, run, 12, ey, colW);
+  radioBox(ctx, run, 12, Math.max(ey + ENGINE_H + 8, H - PANEL_H - 100), colW);
   const rx = W - colW - 12;
   judgesRow(ctx, run, rx, 12, colW);
   const rh = resources(ctx, run, rx, 96, colW);
   boxMap(ctx, run, rx, 96 + rh + 8, colW, 130);
   windBlock(ctx, run, rx, 96 + rh + 146, colW);
+  nextGateBox(ctx, run, rx, 96 + rh + 220, colW, view.next);
   verdictCard(ctx, run, W);
   callouts(ctx, run, W);
   const dbox = decisionBox(ctx, run, W, H);
