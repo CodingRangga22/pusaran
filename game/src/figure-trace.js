@@ -104,6 +104,46 @@ export const FIGURES = {
     name: 'Inverted Pass', k: 9, entrySpeed: [62, 88], entryAlt: 120,
     build: () => builder().line(120).line(460, HOLD(180)).line(120).done(),
   },
+  immelmann: {
+    name: 'Immelmann', k: 11, entrySpeed: [72, 90], entryAlt: 150,
+    build: () => builder().line(90).arc(105, 180).line(110, ROLL(0.5)).line(60).done(),
+  },
+  splitS: {
+    name: 'Split-S', k: 9, entrySpeed: [60, 80], entryAlt: 330,
+    build: () => builder().line(60).line(90, ROLL(0.5)).arc(105, -180).line(100).done(),
+  },
+  stallTurn: {
+    name: 'Stall Turn', k: 13, entrySpeed: [74, 92], entryAlt: 160,
+    build: () => builder().line(80).arc(85, 90).line(120).arc(30, 180).line(120).arc(95, -90).line(100).done(),
+  },
+  reverseHalfCuban: {
+    name: 'Reverse Half Cuban', k: 9, entrySpeed: [66, 84], entryAlt: 150,
+    build: () => builder().line(80).arc(70, 45).line(150, ROLL(0.5)).arc(100, -225).line(100).done(),
+  },
+  eightPointRoll: {
+    name: 'Eight-Point Roll', k: 14, entrySpeed: [66, 86], entryAlt: 170,
+    build: () => builder().line(130).line(440, { kind: 'roll', turns: 1, points: 8 }).line(130).done(),
+  },
+  doubleRoll: {
+    name: 'Double Roll', k: 12, entrySpeed: [64, 86], entryAlt: 180,
+    build: () => builder().line(120).line(440, ROLL(2)).line(120).done(),
+  },
+  squareLoop: {
+    name: 'Square Loop', k: 13, entrySpeed: [72, 90], entryAlt: 150,
+    build: () => { const R = 50, L = 110; return builder().line(90).arc(R, 90).line(L).arc(R, 90).line(L).arc(R, 90).line(L).arc(R, 90).line(90).done(); },
+  },
+  rollingClimb: {
+    name: 'Rolling Climb', k: 15, entrySpeed: [76, 94], entryAlt: 160,
+    build: () => builder().line(80).arc(85, 90).line(170, ROLL(1)).arc(32, 180).line(120).arc(95, -90).line(100).done(),
+  },
+  formationPass: {
+    name: 'Formation Pass', k: 8, entrySpeed: [62, 82], entryAlt: 110, lead: true,
+    build: () => builder().line(130).line(480).line(130).done(),
+  },
+  ribbonCut: {
+    name: 'Ribbon Cut', k: 10, entrySpeed: [56, 76], entryAlt: 25, minAlt: 12, ribbon: { v: 25, half: 9, wHalf: 28 },
+    build: () => builder().line(160).line(420).line(160).done(),
+  },
 };
 
 export const FIGURE_IDS = Object.keys(FIGURES);
@@ -132,7 +172,10 @@ export function placeFigure(id, dir, altOffset = 0) {
     speedWin: fig.entrySpeed,
     altWin: [v0 - 25, v0 + 25],
   };
-  return { id, name: fig.name, k: fig.k, points, reqs, dir, exitDir, gate, size, top: v0 + hMax, bottom: v0 + hMin };
+  return {
+    id, name: fig.name, k: fig.k, points, reqs, dir, exitDir, gate, size, top: v0 + hMax, bottom: v0 + hMin,
+    lead: Boolean(fig.lead), ribbon: fig.ribbon ? { ...fig.ribbon, u: 0 } : null, minAlt: fig.minAlt ?? null,
+  };
 }
 
 /** Total length of a polyline of show-axis points. */

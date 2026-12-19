@@ -33,7 +33,8 @@ const gateSpeed = (gate) => (gate.speedWin[0] + gate.speedWin[1]) / 2;
 export function turnaroundPath(exitPos, exitDir, gate) {
   const g = fromShow(gate);
   const pts = [{ ...exitPos, vt: 72 }];
-  const cruiseAlt = clamp(Math.max(exitPos.y, g.y), 140, 420);
+  // A low gate (the ribbon cut) is met by letting down through the turn, not in the run-in.
+  const cruiseAlt = g.y < 100 ? g.y + 60 : clamp(Math.max(exitPos.y, g.y), 140, 420);
   const R = 175;
   const outX = exitDir * Math.max(exitPos.x * exitDir + 150, 900);
   const outPt = { x: outX, y: lerp(exitPos.y, cruiseAlt, 0.7), z: SHOW_AXIS_Z + 40 };

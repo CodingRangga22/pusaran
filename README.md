@@ -10,9 +10,12 @@ trace of each figure: its shape, its size, where it sits in the display box, whe
 the show axis, and how much of it you painted. Fuel and smoke oil run out, gusts cross the
 box, the airframe tires, and every show ends with a graded landing.
 
-**Content in this build:** 1 venue (Teluk Selasih, a coastal airfield under a volcano),
-4 shows (compulsory, advanced, freestyle, unlimited), 10 figures, 1 aircraft, 7 refits,
-12 medals, 3 programme lengths, 8 decisions across the shows.
+**Content in this build:** 6 venues (Teluk Selasih, Pulau Kenari, Lembah Hijau, Tanjung Batu,
+Kota Pelabuhan, Sawah Luas), each with its own coast, terrain, light and wind; 24 shows;
+20 figures; 4 aircraft; 24 refits (6 per aircraft); 72 medals; 3 programme lengths;
+39 decisions across the shows. Special shows: formation pass behind a lead aircraft,
+ribbon cut between two masts, night shows with floodlit smoke, and dead-stick demos that
+cut the engine at high key and glide to the runway.
 
 ![cover](screenshots/1-cover.jpg)
 
@@ -40,8 +43,11 @@ No build step, no libraries, nothing loaded over the network.
 | O | autopilot |
 | P · R · M · Esc | pause · restart show · mute · back to the board |
 
-The mouse alone also plays: drag to fly, right-click for smoke, wheel for throttle, click the
-board, the decision buttons and the debrief.
+On the board: ↑ ↓ pick a show, 1–6 pick a venue, ← → change the programme length, Tab moves
+to the hangar (← → browse aircraft and refits, Enter buys or selects), Enter flies.
+
+The mouse alone also plays: drag to fly, right-click for smoke, wheel for throttle, click a
+venue, show, length, aircraft or refit on the board, the decision buttons and the debrief.
 
 ## How a show works
 
@@ -69,8 +75,9 @@ MAKEFUN_OUTPUT_DIR=out node main.ts   # the hand-in: game/, screenshots/, dossie
 
 `game/src/` holds one file per job: `flight-model.js`, `wind.js`, `figure-trace.js`,
 `figure-score.js`, `smoke-trail.js`, `fuel-smoke.js`, `damage.js`, `landing.js`,
-`display-box.js`, `shows.js`, `career.js`, `show-run.js`, `autopilot.js`, the renderers
-(`render-world.js`, `render-aircraft.js`, `render-hud.js`, `panel.js`, `render-screens.js`),
+`display-box.js`, `terrain.js`, `aircraft.js`, `shows.js`, `career.js`, `show-run.js`,
+`repositioning.js`, `autopilot.js`, the renderers (`render-world.js`, `render-aircraft.js`,
+`render-hud.js`, `panel.js`, `render-screens.js`, `ui-fit.js` for the text-overflow assert),
 `camera.js`, `input.js`, `audio.js` and `main.js`.
 
 Entered in the make.fun [best flight game bounty](https://make.fun/bounty/best-flight-game-20261219-1200).

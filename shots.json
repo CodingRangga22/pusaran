@@ -1,6 +1,6 @@
 [
-  { "name": "1-cover.jpg", "query": "?shot=cover&seed=1&show=0&fig=1&at=0.24&back=10&up=3" },
-  { "name": "2-decision.jpg", "query": "?shot=decision&seed=1" },
+  { "name": "1-cover.jpg", "query": "?shot=cover&seed=1&show=2&fig=1&at=0.15&cam=orbit&yaw=0.7&pitch=0.15&dist=24" },
+  { "name": "2-decision.jpg", "query": "?shot=decision&seed=1&hidecard=1&cam=orbit&yaw=0.7&pitch=0.15&dist=24" },
   { "name": "3-verdict.jpg", "query": "?shot=verdict&seed=1" },
   { "name": "4-programme.jpg", "query": "?shot=programme&seed=1" }
 ]

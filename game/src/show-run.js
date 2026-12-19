@@ -9,14 +9,14 @@ import { BOX, fromShow, judgeGatePass, toShow } from './display-box.js';
 import { placeFigure, traceLength, FIGURES } from './figure-trace.js';
 import { scoreFigure } from './figure-score.js';
 import { createFlight, stepFlight } from './flight-model.js';
-import { approachPath, gradeLanding } from './landing.js';
+import { approachPath, deadStickPath, gradeLanding } from './landing.js';
 import { hashSeed } from './random.js';
 import { runInPath, turnaroundPath } from './repositioning.js';
 import { programmeFigures } from './shows.js';
 import { createFigureRecord, createSmoke, ageSmoke, laySmoke, recordSample } from './smoke-trail.js';
-import { groundAt } from './terrain.js';
+import { groundFor } from './terrain.js';
 import { createWind, startGust, windAt, crossComponentKt } from './wind.js';
-import { MS_TO_KT, addScaled, distance } from './vector-math.js';
+import { MS_TO_KT, addScaled, distance, normalize, sub } from './vector-math.js';
 
 export const AIR_BOSS = 'WULAN · AIR BOSS';
 const DECISION_TIME = 9;
@@ -35,6 +35,9 @@ export function createShowRun({ show, lengthId = 'standard', planeId = 'layang',
     smoke: createSmoke(),
     use: createConsumables(plane, show.fuel, show.oil),
     damage: createDamage(),
+    ground: groundFor(show.venue?.terrain ?? undefined),
+    engineCut: false,
+    ribbonsCut: [],
     figureIds: ids,
     figIndex: 0,
     figure: first,
@@ -180,6 +183,8 @@ function startFigure(run) {
   run.figureStart = run.t;
   run.progress = 0;
   run.lostTime = 0;
+  run.ribbonCut = false;
+  run.prevRibbonU = null;
   if (run.pendingGust) {
     startGust(run.wind, run.t + 2, run.pendingGust.kt, run.pendingGust.fromDeg, 16);
     run.pendingGust = null;
@@ -206,9 +211,22 @@ function finishFigure(run, missed = false) {
     }
   }
   res.dry = run.dryFigure === run.figIndex;
+  if (fig.ribbon && !missed && !res.voided) {
+    if (run.ribbonCut) { run.ribbonsCut.push(run.figIndex); res.ribbon = 'CUT'; }
+    else {
+      res.ribbon = 'MISSED';
+      res.final = Math.round(res.final * 0.45 * 10) / 10;
+      res.points = Math.round(res.points * 0.45);
+      res.marks = res.marks.map((m) => Math.round(m * 0.45 * 2) / 2);
+      res.losses.unshift({ what: 'RIBBON', pts: 5, detail: 'ribbon not cut between the masts' });
+      res.verdict = 'RIBBON MISSED';
+    }
+  }
   run.results.push(res);
   run.lastResultAt = run.t;
   if (res.voided) callout(run, 'SAFETY CALL', 'FIGURE VOID', 'red', 4);
+  else if (res.ribbon === 'CUT') callout(run, `RIBBON CUT +${res.points}`, `${res.verdict} ${res.final.toFixed(1)}`, 'gold', 4.5);
+  else if (res.ribbon === 'MISSED') callout(run, 'RIBBON MISSED', `+${res.points} · ${res.final.toFixed(1)}`, 'red', 4);
   else if (res.onTheLine && res.final >= 6) callout(run, `ON THE LINE +${res.points}`, `${fig.name.toUpperCase()} · ${res.verdict} ${res.final.toFixed(1)}`, 'gold', 4.5);
   else callout(run, `${res.verdict} +${res.points}`, `${fig.name.toUpperCase()} · ${res.final.toFixed(1)}`, res.final >= 5 ? 'gold' : 'amber', 4);
   radio(run, res.voided ? 'Safety call. That one does not count.' : res.final >= 7.5 ? 'Lovely shape from the tower. Keep going.' : 'Judges have it. Next figure.');
@@ -226,11 +244,18 @@ function finishFigure(run, missed = false) {
   } else {
     run.figure = null;
     run.phase = 'approach';
-    run.landing = approachPath(run.flight.pos, -exitDir);
+    const deadStick = run.show.special === 'deadStick';
+    run.landing = (deadStick ? deadStickPath : approachPath)(run.flight.pos, -exitDir);
     run.guide = run.landing.points;
     run.guideIndex = 0;
-    radio(run, `Sequence complete. Land runway ${run.landing.dir > 0 ? '09' : '27'}, wind ${Math.round(crossComponentKt(run.windVec))} kt across.`);
-    callout(run, 'SEQUENCE COMPLETE', `LAND RUNWAY ${run.landing.dir > 0 ? '09' : '27'}`, 'gold', 4);
+    const rw = run.landing.dir > 0 ? '09' : '27';
+    if (deadStick) {
+      radio(run, `Sequence complete. Climb to high key over runway ${rw}; we cut the engine there.`);
+      callout(run, 'DEAD-STICK DEMO', `CLIMB TO HIGH KEY · RUNWAY ${rw}`, 'gold', 4);
+    } else {
+      radio(run, `Sequence complete. Land runway ${rw}, wind ${Math.round(crossComponentKt(run.windVec))} kt across.`);
+      callout(run, 'SEQUENCE COMPLETE', `LAND RUNWAY ${rw}`, 'gold', 4);
+    }
   }
 }
 
@@ -242,7 +267,7 @@ function finishShow(run) {
   const bonus = run.sequenceBonus && voids === 0 ? Math.round(sum * 0.1) : 0;
   const landingGrade = run.crashed ? gradeLanding(null) : gradeLanding(run.flight.touchdown, run.flight.onGround ? run.flight.pos.x : null, run.landing?.dir ?? 1);
   run.landingGrade = landingGrade;
-  const landingPts = Math.round(landingGrade.score * 15);
+  const landingPts = Math.round(landingGrade.score * 15 * (run.landing?.deadStick && run.engineCut ? 3 : 1));
   const total = sum + bonus + landingPts;
   const avgFinal = figs.length ? figs.reduce((n, r) => n + r.final, 0) / figs.length : 0;
   run.summary = {
@@ -253,6 +278,9 @@ function finishShow(run) {
     safetyCalls: figs.filter((r) => r.safety).length,
     crashed: run.crashed,
     landing: landingGrade,
+    deadStick: Boolean(run.landing?.deadStick && run.engineCut),
+    ribbons: run.ribbonsCut.length,
+    figures: figs.map((r) => ({ id: r.id, final: r.final, missed: Boolean(r.missed) })),
     time: run.t,
   };
 }
@@ -275,7 +303,8 @@ export function stepRun(run, input, dt) {
     else if (run.t >= run.decision.deadline) resolveDecision(run, run.decision.def);
   }
 
-  const env = { wind: run.windVec, health: run.damage.health, groundAt };
+  const health = run.engineCut ? { ...run.damage.health, engine: 0 } : run.damage.health;
+  const env = { wind: run.windVec, health, groundAt: run.ground };
   events.push(...stepFlight(f, input.controls, env, dt));
   const wantSmoke = input.smoke && !(run.dryFigure === run.figIndex && run.phase === 'figure') && !f.onGround;
   const burn = burnConsumables(run.use, f.throttle, wantSmoke, dt);
@@ -308,6 +337,12 @@ export function stepRun(run, input, dt) {
       finishFigure(run, true);
     }
   } else if (run.phase === 'figure') {
+    const rb = run.figure.ribbon;
+    if (rb && !run.ribbonCut) {
+      const du = (s.u - rb.u) * run.figure.dir;
+      if (run.prevRibbonU !== null && run.prevRibbonU < 0 && du >= 0 && Math.abs(s.v - rb.v) <= rb.half && Math.abs(s.w) <= rb.wHalf) run.ribbonCut = true;
+      run.prevRibbonU = du;
+    }
     if (run.stepCount % 2 === 0) recordSample(run.record, f.pos, run.smokeOn, f.rollAccum, bankOf(f), run.progress);
     if (s.w < BOX.wMin) run.record.crowdBreach = true;
     const n = run.figure.points.length;
@@ -316,7 +351,12 @@ export function stepRun(run, input, dt) {
       run.prevAhead = undefined;
       finishFigure(run);
     }
-  } else if (run.phase === 'approach' && f.onGround) {
+  } else if (run.phase === 'approach' && run.landing.deadStick && !run.engineCut && run.guideIndex >= run.landing.cutIndex) {
+    run.engineCut = true;
+    callout(run, 'ENGINE CUT', 'HIGH KEY · GLIDE IT IN', 'red', 4);
+    radio(run, 'Mixture cut, prop is windmilling. Gliding 360, then the final. No go-arounds.');
+  }
+  if (run.phase === 'approach' && f.onGround) {
     run.phase = 'rollout';
     callout(run, 'TOUCHDOWN', `SINK ${Math.round(f.touchdown.sink * 196.85)} FPM`, 'gold', 3);
   } else if (run.phase === 'rollout' && Math.hypot(f.vel.x, f.vel.z) < 2) {
@@ -353,4 +393,15 @@ function bankOf(f) {
 export function distanceToGate(run) {
   if (!run.figure || run.phase !== 'transit') return null;
   return distance(run.flight.pos, fromShow(run.figure.gate));
+}
+
+/** The lead aircraft on a formation pass: on the ideal trace 34 m ahead, 16 m out. */
+export function leadPosition(run) {
+  if (!run.figure?.lead || (run.phase !== 'figure' && run.phase !== 'transit')) return null;
+  const pts = run.figure.points;
+  const i = run.phase === 'figure' ? Math.min(pts.length - 2, run.progress + 9) : 6;
+  const a = fromShow(pts[i]), b = fromShow(pts[i + 1]);
+  const pos = { x: a.x, y: a.y + 2, z: a.z + 16 };
+  const fwd = normalize(sub(b, a));
+  return { pos, fwd, up: { x: 0, y: 1, z: 0 }, right: normalize({ x: fwd.z, y: 0, z: -fwd.x }), vel: fwd, throttle: 0.7 };
 }

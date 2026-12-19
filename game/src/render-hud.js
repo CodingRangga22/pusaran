@@ -11,18 +11,16 @@ import { bankAngle, pitchAngle, stallMargin } from './flight-model.js';
 import { drawPanel } from './panel.js';
 import { crabAngle } from './wind.js';
 import { DEG, M_TO_FT, MS_TO_KT, clamp, headingOf, length } from './vector-math.js';
+import { fitText, registerBox } from './ui-fit.js';
 
 export const PANEL_H = 120;
 const GOLD = '#ffc23d';
-const INK = 'rgba(9,14,20,0.72)';
+const INK = 'rgba(26,18,12,0.76)'; // warm dark umber, the same ink as the boards
 const FONT = 'Arial, sans-serif';
 
 function text(ctx, s, x, y, size, color = '#fff', align = 'left', weight = 'bold') {
-  ctx.font = `${weight} ${size}px ${FONT}`;
-  ctx.textAlign = align;
-  ctx.textBaseline = 'middle';
   ctx.fillStyle = color;
-  ctx.fillText(s, x, y);
+  return fitText(ctx, s, x, y, size, align, (px) => `${weight} ${px}px ${FONT}`);
 }
 
 function outlined(ctx, s, x, y, size, color, align = 'center') {
@@ -36,7 +34,8 @@ function outlined(ctx, s, x, y, size, color, align = 'center') {
   ctx.fillText(s, x, y);
 }
 
-function panelBox(ctx, x, y, w, h, title) {
+function panelBox(ctx, x, y, w, h, title, name = title ?? 'panel') {
+  registerBox(name, x, y, w, h);
   ctx.fillStyle = INK;
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = 'rgba(255,214,140,0.35)';
@@ -172,8 +171,8 @@ function headingRibbon(ctx, cx, y, w, hdg) {
 
 function showCard(ctx, run, x, y, w) {
   const s = run.show;
-  panelBox(ctx, x, y, w, 88);
-  text(ctx, `SHOW ${s.index + 1} OF ${s.venue.shows.length} · ${s.kind}`, x + 10, y + 17, 17, GOLD);
+  panelBox(ctx, x, y, w, 88, null, 'show card');
+  text(ctx, `SHOW ${s.inVenue + 1} OF ${s.venue.shows.length} · ${s.kind}`, x + 10, y + 17, 17, GOLD);
   text(ctx, `${run.figureIds.length} FIGURES · ${s.name.toUpperCase()}`, x + 10, y + 40, 14, '#fff');
   text(ctx, `${s.venue.name} · WIND ${s.wind.kt} KT ${String(s.wind.fromDeg).padStart(3, '0')}°`, x + 10, y + 60, 13, '#cfd9e0');
   const done = run.results.length;
@@ -202,7 +201,13 @@ function objectives(ctx, run, x, y, w) {
   });
   const total = run.results.reduce((a, r) => a + r.points, 0);
   const good = run.results.filter((r) => !r.voided && !r.missed && r.final >= 5).length;
-  text(ctx, `GOALS ${good}/${n} · ${total} PTS${run.sequenceBonus ? ' · SEQ BONUS ON' : ''}`, x + 10, y + h - 15, 14, '#9fe3b0');
+  // The sequence bonus as its own badge at the right, inside the panel.
+  const bw = 92, bx = x + w - bw - 8, by = y + h - 26;
+  ctx.fillStyle = run.sequenceBonus ? 'rgba(111,211,138,0.22)' : 'rgba(255,90,72,0.2)';
+  ctx.fillRect(bx, by, bw, 20);
+  registerBox('seq badge', bx, by, bw, 20);
+  text(ctx, run.sequenceBonus ? 'SEQ BONUS' : 'SEQ LOST', bx + bw / 2, by + 10.5, 12, run.sequenceBonus ? '#9fe3b0' : '#ff9c8f', 'center');
+  text(ctx, `GOALS ${good}/${n} · ${total} PTS`, x + 10, y + h - 15, 14, '#9fe3b0');
   return h;
 }
 
@@ -295,7 +300,7 @@ function boxMap(ctx, run, x, y, w, h) {
 }
 
 function windBlock(ctx, run, x, y, w) {
-  panelBox(ctx, x, y, w, 66);
+  panelBox(ctx, x, y, w, 66, null, 'wind block');
   const wv = run.windVec;
   const kt = length(wv) * MS_TO_KT;
   const from = (headingOf(wv) + 180) % 360;
@@ -345,10 +350,11 @@ function decisionBox(ctx, run, W, H) {
   const d = run.decision;
   if (!d) return;
   const w = 476, h = 156, x = W / 2 - w / 2, y = H - PANEL_H - h - 6;
-  ctx.fillStyle = 'rgba(12,10,6,0.86)';
+  ctx.fillStyle = 'rgba(26,18,12,0.9)';
   ctx.fillRect(x, y, w, h);
   ctx.strokeStyle = GOLD; ctx.lineWidth = 3;
   ctx.strokeRect(x, y, w, h);
+  registerBox('decision box', x, y, w, h);
   text(ctx, d.title, x + 16, y + 24, 26, '#ff8a5a');
   text(ctx, `${Math.max(0, Math.ceil(d.deadline - run.t))} S`, x + w - 16, y + 24, 22, '#ff5a48', 'right');
   text(ctx, d.body, x + 16, y + 50, 14, '#e7ddd0', 'left', 'normal');
@@ -356,6 +362,7 @@ function decisionBox(ctx, run, W, H) {
   d.options.forEach((o, i) => {
     const bx = x + 12 + i * (w / 2 - 6), by = y + 64, bw = w / 2 - 18, bh = 80;
     buttons.push({ x: bx, y: by, w: bw, h: bh, key: o.key });
+    registerBox(`button ${o.key}`, bx, by, bw, bh);
     ctx.fillStyle = i === 0 ? 'rgba(255,194,61,0.2)' : 'rgba(255,255,255,0.08)';
     ctx.fillRect(bx, by, bw, bh);
     ctx.strokeStyle = i === 0 ? GOLD : '#9fb0ba'; ctx.lineWidth = 2;
@@ -372,7 +379,7 @@ function decisionBox(ctx, run, W, H) {
 function radioBox(ctx, run, x, y, w) {
   const r = run.radio;
   if (!r || run.t - r.t > 9) return;
-  panelBox(ctx, x, y, w, 70);
+  panelBox(ctx, x, y, w, 70, null, 'radio');
   // Portrait: the air boss in her headset.
   const px = x + 36, py = y + 35;
   ctx.fillStyle = '#2d4a5e'; ctx.beginPath(); ctx.arc(px, py, 27, 0, Math.PI * 2); ctx.fill();
@@ -453,18 +460,39 @@ export function drawTraceOverlay(ctx, res, x, y, w, h) {
 }
 
 /** World-pinned label with a leader line. */
-export function pinLabel(ctx, at, lines, color = GOLD) {
+export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width) {
   if (!at) return;
-  const x = at.x, y = at.y - 26;
   ctx.font = `bold 15px ${FONT}`;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
   const h = lines.length * 19 + 8;
+  // Keep the label in the clear middle of the screen: off the side columns and the tapes.
+  let y = clamp(at.y - 26, 96 + h, 560);
+  const nearTapes = y - h < 570 && y > 180;
+  const lo = (nearTapes ? 420 : 292) + w / 2, hi = W - (nearTapes ? 414 : 292) - w / 2;
+  const x = clamp(at.x, lo, hi);
   ctx.strokeStyle = color; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(x, y); ctx.stroke();
-  ctx.fillStyle = 'rgba(10,8,4,0.75)';
+  ctx.fillStyle = 'rgba(26,18,12,0.78)';
   ctx.fillRect(x - w / 2, y - h, w, h);
   ctx.strokeRect(x - w / 2, y - h, w, h);
+  registerBox(`pin ${lines[0]}`, x - w / 2, y - h, w, h);
   lines.forEach((l, i) => text(ctx, l, x, y - h + 14 + i * 19, 15, i === 0 ? color : '#fff', 'center'));
+}
+
+/** The HUD's panels as rectangles (the same layout drawHud uses), for clipping the smoke. */
+export function hudPanels(run, W, H) {
+  const colW = 268, rx = W - colW - 12;
+  const oh = 30 + run.figureIds.length * 26 + 34;
+  const rh = 96 + PARTS.length * 22 - 4;
+  const rects = [
+    { x: 12, y: 12, w: colW, h: 88 }, { x: 12, y: 108, w: colW, h: oh },
+    { x: rx, y: 12, w: colW, h: 76 }, { x: rx, y: 96, w: colW, h: rh }, { x: rx, y: 96 + rh + 8, w: colW, h: 130 }, { x: rx, y: 96 + rh + 146, w: colW, h: 66 },
+    { x: W / 2 - 210, y: 8, w: 420, h: 40 }, { x: W / 2 - 38, y: 46, w: 76, h: 34 },
+    { x: 312, y: 186, w: 98, h: 326 }, { x: 314, y: 516, w: 86, h: 52 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
+    { x: 0, y: H - PANEL_H, w: W, h: PANEL_H },
+  ];
+  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(108 + oh + 10, H - PANEL_H - 100), w: colW, h: 70 });
+  return rects;
 }
 
 /** The whole flying HUD. `view` = {pins: [...]} from the world pass. */
@@ -482,13 +510,15 @@ export function drawHud(ctx, run, W, H, view) {
   speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
   altTape(ctx, W - 396, 210, 84, 300, r.ft, gate?.altWin);
   // Throttle, flaps, smoke status under the speed tape.
-  const status = [f.flaps > 0 ? 'FLAPS' : '', run.trimOn ? 'TRIM' : ''].filter(Boolean).join(' · ');
-  ctx.fillStyle = 'rgba(10,12,16,0.72)'; ctx.fillRect(314, 516, 86, status ? 52 : 34);
+  const status = [run.engineCut ? 'ENGINE OFF' : '', f.flaps > 0 ? 'FLAPS' : '', run.trimOn && !run.engineCut ? 'TRIM' : ''].filter(Boolean).join(' · ');
+  ctx.fillStyle = 'rgba(26,18,12,0.76)'; ctx.fillRect(314, 516, 86, status ? 52 : 34);
+  registerBox('throttle', 314, 516, 86, status ? 52 : 34);
   text(ctx, `THR ${Math.round(f.throttle * 100)}%`, 318, 528, 15, '#fff');
   bar(ctx, 318, 538, 78, 7, f.throttle, '#ffc23d');
   if (status) text(ctx, status, 318, 558, 14, '#bfe6ff');
   ctx.fillStyle = run.smokeOn ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.5)';
   ctx.fillRect(W - 396, 522, 84, 26);
+  registerBox('smoke status', W - 396, 522, 84, 26);
   text(ctx, run.smokeOn ? 'SMOKE ON' : 'SMOKE OFF', W - 354, 535, 14, run.smokeOn ? '#111' : '#cfd9e0', 'center');
   // Phase line under the heading ribbon.
   const phase = run.phase === 'figure' ? `FLYING · ${run.figure.name.toUpperCase()}` : run.phase === 'transit' ? `TURNAROUND · NEXT GATE ${Math.round(view.gateDist ?? 0)} M` : run.phase === 'approach' ? 'LANDING · RUNWAY ' + (run.landing?.dir > 0 ? '09' : '27') : run.phase.toUpperCase();

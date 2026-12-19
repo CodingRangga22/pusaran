@@ -69,7 +69,7 @@ const main = readFileSync(new URL('../game/src/main.js', import.meta.url), 'utf8
 const handled = ['camera', 'pause', 'restart', 'mute', 'autopilot', 'menu', 'confirm', 'choiceJ', 'choiceK', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Digit'];
 const missing = handled.filter((name) => !main.includes(name));
 if (missing.length) { keyFail = true; console.log(`FAIL key actions not handled in main.js: ${missing.join(', ')}`); }
-else console.log(`PASS menus: board (arrows, Tab, 1-4, Enter), debrief (arrows, Enter, Esc) and flight keys all handled`);
+else console.log(`PASS menus: board (arrows, Tab, 1-6 venues, Enter), debrief (arrows, Enter, Esc) and flight keys all handled`);
 
 console.log(`keyboard-check: ${ALL_SHOWS.length - fails}/${ALL_SHOWS.length} shows flown with keys only${fails || keyFail ? ' · FAIL' : ' · PASS'}`);
 process.exitCode = fails || keyFail ? 1 : 0;

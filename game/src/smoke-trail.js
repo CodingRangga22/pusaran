@@ -61,6 +61,26 @@ export function ribbonSegments(smoke, t, wind) {
   return segs;
 }
 
+/**
+ * The ribbon as continuous strands for drawing: each strand is a list of
+ * {pos, width, alpha, age}, oldest first, freshest (at the nozzle) last. Width grows
+ * with age from a narrow tip at the nozzle; alpha fades with age.
+ */
+export function ribbonStrands(smoke, t, wind) {
+  const strands = [];
+  let cur = null;
+  for (const q of smoke.puffs) {
+    if (q.start || !cur) { cur = []; strands.push(cur); }
+    const age = t - q.born;
+    const pos = addScaled(q, wind, age * 0.9);
+    pos.y += age * 0.15; // warm smoke lifts a little
+    const width = BIRTH_WIDTH * (0.35 + 0.65 * clamp(age / 1.2, 0, 1)) + age * SPREAD * 10 * (1 - Math.exp(-age / 6));
+    const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.6;
+    cur.push({ pos, width, alpha, age });
+  }
+  return strands.filter((s) => s.length >= 2);
+}
+
 /** A figure's recorded flight: show-axis samples with smoke state and attitude. */
 export function createFigureRecord() {
   return { samples: [], minAlt: Infinity, rollAtStart: null };

@@ -60,7 +60,8 @@ export function scoreFigure(figure, record, gatePass, seed) {
   const losses = [];
   const result = { id: figure.id, name: figure.name, k: figure.k, ideal, flown: all, losses, safety: false, voided: false };
 
-  if (record.minAlt < BOX.hardDeck) {
+  const deck = figure.minAlt ?? BOX.hardDeck; // a ribbon cut is flown under a low-level waiver
+  if (record.minAlt < deck) {
     result.safety = true;
     result.voided = true;
     losses.push({ what: 'SAFETY CALL', pts: 10, detail: `below hard deck (${Math.round(record.minAlt)} m)` });
@@ -114,7 +115,7 @@ export function scoreFigure(figure, record, gatePass, seed) {
     if (!gatePass.speedOk) { base -= 0.5; losses.push({ what: 'GATE', pts: 0.5, detail: 'entry speed outside window' }); }
     if (!gatePass.altOk) { base -= 0.5; losses.push({ what: 'GATE', pts: 0.5, detail: 'entry height outside window' }); }
   }
-  const lowAndClean = !result.safety && record.minAlt < BOX.hardDeck + 30 && figure.bottom < BOX.hardDeck + 80;
+  const lowAndClean = !result.safety && record.minAlt < deck + 30 && figure.bottom < deck + 80;
   if (lowAndClean) base += 0.5;
   if (result.voided) base = 0;
   base = clamp(base, 0, 10);

@@ -140,7 +140,8 @@ function patternControls(run, g) {
   const V = Math.max(f.airspeed, 5);
   const target = lookahead(g, clamp(V * 2.2, 70, 140));
   const toGo = Math.abs(f.pos.x - run.landing.aim);
-  const onFinal = Math.abs(f.pos.z - 300) < 70 && toGo < 1600 && Math.sign(f.vel.x) === run.landing.dir;
+  const pastKeys = run.landing.finalIndex == null || run.guideIndex >= run.landing.finalIndex - 2;
+  const onFinal = pastKeys && Math.abs(f.pos.z - 300) < 70 && toGo < 1600 && Math.sign(f.vel.x) === run.landing.dir;
   const flaps = onFinal ? 1 : 0;
   if (f.onGround) {
     const steer = clamp((300 - f.pos.z) * 0.05 * run.landing.dir, -0.5, 0.5);
@@ -160,7 +161,7 @@ function patternControls(run, g) {
 
   // Vertical: hold the sink rate that meets the path's height at the lookahead point.
   const horiz = Math.max(Math.hypot(target.x - f.pos.x, target.z - f.pos.z), 20);
-  let vyWant = clamp(((target.y - f.pos.y) / horiz) * V, -5, 4);
+  let vyWant = clamp(((target.y - f.pos.y) / horiz) * V, run.engineCut ? -7.5 : -5, 4);
   const height = f.pos.y - 1.2;
   if (onFinal && height < 7) vyWant = Math.max(vyWant, -0.5 - height * 0.18); // flare
   const aVert = clamp(1.2 * (vyWant - f.vel.y), -3, 3);

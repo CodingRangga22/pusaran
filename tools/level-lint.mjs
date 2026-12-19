@@ -2,7 +2,8 @@
 // that fits the display box. Prints one line per problem and a summary; exits 1 on any.
 // Usage: node tools/level-lint.mjs
 
-import { ALL_SHOWS, PROGRAMME_LENGTHS, VENUES, programmeFigures } from '../game/src/shows.js';
+import { ALL_SHOWS, LIGHTS, PROGRAMME_LENGTHS, SPECIALS, VENUES, programmeFigures } from '../game/src/shows.js';
+import { coastZ } from '../game/src/terrain.js';
 import { FIGURES, FIGURE_IDS, placeFigure, traceLength } from '../game/src/figure-trace.js';
 import { BOX } from '../game/src/display-box.js';
 import { REFITS, MEDALS, createCareer, isUnlocked, bankShow } from '../game/src/career.js';
@@ -22,7 +23,7 @@ for (const id of FIGURE_IDS) {
     else if (f.gate.speedWin[0] >= f.gate.speedWin[1]) fail(where, 'empty speed window');
     for (const p of f.points) {
       if (p.u < BOX.uMin || p.u > BOX.uMax || p.w < BOX.wMin || p.w > BOX.wMax) { fail(where, `leaves the box at u=${p.u.toFixed(0)} w=${p.w.toFixed(0)}`); break; }
-      if (p.v < BOX.hardDeck) { fail(where, `below the hard deck at ${p.v.toFixed(0)} m`); break; }
+      if (p.v < (f.minAlt ?? BOX.hardDeck)) { fail(where, `below the hard deck at ${p.v.toFixed(0)} m`); break; }
       if (p.v > BOX.top) { fail(where, `above the box top at ${p.v.toFixed(0)} m`); break; }
     }
     if (!(f.k > 0)) fail(where, 'no K factor');
@@ -45,6 +46,26 @@ for (const show of ALL_SHOWS) {
     }
   }
   if (!(show.oil > 0) || !(show.fuel > 0)) fail(where, 'no fuel or smoke oil load');
+}
+
+// Venues: own terrain, palette and wind; the coast stays clear of the airfield.
+const venueLooks = new Set();
+for (const v of VENUES) {
+  const where = `venue ${v.id}`;
+  if (!v.terrain?.coast || !v.palette || !v.wind) { fail(where, 'missing terrain, palette or wind'); continue; }
+  for (let x = -1100; x <= 1100; x += 25) if (coastZ(x, v.terrain) < 640) { fail(where, `coast cuts the airfield at x=${x}`); break; }
+  venueLooks.add(JSON.stringify([v.terrain.coast, v.palette.sea, v.palette.land, v.wind]));
+  if (v.shows.length !== 4) fail(where, `${v.shows.length} shows, expected 4`);
+}
+if (venueLooks.size !== VENUES.length) fail('venues', 'two venues share terrain, palette and wind');
+// Special acts: each one exists, and its show really carries it.
+for (const key of Object.keys(SPECIALS)) if (!ALL_SHOWS.some((s) => s.special === key)) fail(`special ${key}`, 'no show flies it');
+for (const show of ALL_SHOWS) {
+  const where = `show ${show.id}`;
+  if (!LIGHTS[show.light]) fail(where, `unknown light ${show.light}`);
+  if (show.special === 'formation' && !show.figures.some((id) => FIGURES[id].lead)) fail(where, 'formation show without a formation pass');
+  if (show.special === 'ribbon' && !show.figures.some((id) => FIGURES[id].ribbon)) fail(where, 'ribbon show without a ribbon cut');
+  if (show.special === 'night' && !LIGHTS[show.light].night) fail(where, 'night show flown in daylight');
 }
 
 // Reachability: banking each show in order unlocks the next.

@@ -1,26 +1,27 @@
 // Boot, the show loop and the state machine: career board -> flying -> debrief.
 // Fixed 60 Hz simulation steps, one render per frame, keyboard or mouse alone.
 
-import { airframeById, tunedAirframe } from './aircraft.js';
+import { AIRFRAMES, airframeById, tunedAirframe } from './aircraft.js';
 import { createAudio, setMuted, startAudio, updateAudio } from './audio.js';
 import { autopilotInput } from './autopilot.js';
 import { createCamera, projector, updateCamera } from './camera.js';
-import { REFITS, bankShow, buyRefit, createCareer, fittedRefits, isUnlocked, loadCareer } from './career.js';
+import { bankShow, buyRefit, choosePlane, createCareer, fittedRefits, isUnlocked, loadCareer, refitsFor } from './career.js';
 import { RUNWAY } from './display-box.js';
 import { FIGURES, placeFigure } from './figure-trace.js';
 import { createInput, keyDown, keyUp, mouseDown, mouseMove, mouseUp, readControls, takeActions, wheel } from './input.js';
-import { drawAircraft, drawAircraftShadow } from './render-aircraft.js';
-import { PANEL_H, drawHud, setFigureTable } from './render-hud.js';
+import { drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights } from './render-aircraft.js';
+import { PANEL_H, drawHud, hudPanels, setFigureTable } from './render-hud.js';
 import { drawCareerBoard, drawDebrief } from './render-screens.js';
-import { createScene, drawGate, drawIdealTrace, drawSmoke, drawWorld } from './render-world.js';
+import { createScene, drawGate, drawIdealTrace, drawRibbon, drawSmoke, drawWorld } from './render-world.js';
 import { ALL_SHOWS, PROGRAMME_LENGTHS } from './shows.js';
-import { distanceToGate, createShowRun, stepRun } from './show-run.js';
-import { ribbonSegments } from './smoke-trail.js';
+import { distanceToGate, createShowRun, leadPosition, stepRun } from './show-run.js';
+import { ribbonStrands } from './smoke-trail.js';
 import { prepareShot } from './shots.js';
+import { fitProblems, resetFit } from './ui-fit.js';
 import { MS_TO_KT, M_TO_FT } from './vector-math.js';
 
 const W = 1280, H = 800, DT = 1 / 60;
-const SAVE_KEY = 'pusaran-career-v1';
+const SAVE_KEY = 'pusaran-career-v2';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -32,7 +33,7 @@ const params = new URLSearchParams(location.search);
 const state = {
   mode: 'board',
   career: loadSaved(),
-  ui: { showIndex: 0, lengthIndex: 1, focus: 'shows', refitIndex: 0 },
+  ui: { showIndex: 0, lengthIndex: 1, focus: 'shows', refitIndex: 0, planeIndex: 0 },
   debrief: { pick: 0 },
   fresh: [],
   run: null,
@@ -48,19 +49,19 @@ const state = {
 };
 
 function loadSaved() {
-  try { return loadCareer(localStorage.getItem(SAVE_KEY) ?? ''); } catch { return createCareer(); }
+  try { return loadCareer(localStorage.getItem(SAVE_KEY) ?? localStorage.getItem('pusaran-career-v1') ?? ''); } catch { return createCareer(); }
 }
 function save() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state.career)); } catch { /* private mode: no save */ }
 }
 
 function currentPlane() {
-  return tunedAirframe(airframeById('layang'), fittedRefits(state.career));
+  return tunedAirframe(airframeById(state.career.plane), fittedRefits(state.career));
 }
 
 export function startShow(showIndex, lengthIndex, seed = 1) {
   const show = ALL_SHOWS[showIndex];
-  state.run = createShowRun({ show, lengthId: PROGRAMME_LENGTHS[lengthIndex].id, refits: fittedRefits(state.career), seed });
+  state.run = createShowRun({ show, lengthId: PROGRAMME_LENGTHS[lengthIndex].id, planeId: state.career.plane, refits: fittedRefits(state.career), seed });
   state.scene = createScene(show, seed);
   state.cam = createCamera(W, H);
   state.inp.smoke = false;
@@ -71,6 +72,7 @@ export function startShow(showIndex, lengthIndex, seed = 1) {
 
 function finishShow() {
   const run = state.run;
+  state.debrief.before = { figBest: { ...(state.career.figBest ?? {}) }, best: state.career.best[run.show.id] ?? 0 };
   state.fresh = run.crashed ? [] : bankShow(state.career, run.show.id, run.summary);
   save();
   state.debrief.pick = 0;
@@ -109,7 +111,9 @@ function click(p) {
   if (state.mode === 'board') {
     if (a.type === 'show') { state.ui.showIndex = a.index; state.ui.focus = 'shows'; }
     else if (a.type === 'length') state.ui.lengthIndex = a.index;
-    else if (a.type === 'refit') { state.ui.focus = 'refits'; state.ui.refitIndex = a.index; if (buyRefit(state.career, REFITS[a.index].id)) save(); }
+    else if (a.type === 'refit') { state.ui.focus = 'refits'; state.ui.refitIndex = a.index; if (buyRefit(state.career, refitsFor(state.career.plane)[a.index].id)) save(); }
+    else if (a.type === 'plane') { state.ui.focus = 'refits'; state.ui.refitIndex = -1; state.ui.planeIndex = a.index; if (choosePlane(state.career, AIRFRAMES[a.index].id)) save(); }
+    else if (a.type === 'venue') { state.ui.showIndex = ALL_SHOWS.findIndex((s) => s.venueIndex === a.index); state.ui.focus = 'shows'; }
     else if (a.type === 'fly' && isUnlocked(state.career, state.ui.showIndex)) startShow(state.ui.showIndex, state.ui.lengthIndex);
   } else if (state.mode === 'debrief') {
     if (a.type === 'pick') state.debrief.pick = a.index;
@@ -120,14 +124,16 @@ function click(p) {
 function boardKeys(actions) {
   const ui = state.ui;
   for (const a of actions) {
-    if (a === 'ArrowUp') { if (ui.focus === 'shows') ui.showIndex = Math.max(0, ui.showIndex - 1); else ui.refitIndex = Math.max(0, ui.refitIndex - 1); }
-    else if (a === 'ArrowDown') { if (ui.focus === 'shows') ui.showIndex = Math.min(ALL_SHOWS.length - 1, ui.showIndex + 1); else ui.refitIndex = Math.min(REFITS.length - 1, ui.refitIndex + 1); }
-    else if (a === 'ArrowLeft') ui.lengthIndex = Math.max(0, ui.lengthIndex - 1);
-    else if (a === 'ArrowRight') ui.lengthIndex = Math.min(PROGRAMME_LENGTHS.length - 1, ui.lengthIndex + 1);
+    const onPlanes = ui.focus === 'refits' && ui.refitIndex < 0;
+    if (a === 'ArrowUp') { if (ui.focus === 'shows') ui.showIndex = Math.max(0, ui.showIndex - 1); else ui.refitIndex = Math.max(-1, ui.refitIndex - 1); }
+    else if (a === 'ArrowDown') { if (ui.focus === 'shows') ui.showIndex = Math.min(ALL_SHOWS.length - 1, ui.showIndex + 1); else ui.refitIndex = Math.min(refitsFor(state.career.plane).length - 1, ui.refitIndex + 1); }
+    else if (a === 'ArrowLeft') { if (onPlanes) ui.planeIndex = Math.max(0, ui.planeIndex - 1); else ui.lengthIndex = Math.max(0, ui.lengthIndex - 1); }
+    else if (a === 'ArrowRight') { if (onPlanes) ui.planeIndex = Math.min(AIRFRAMES.length - 1, ui.planeIndex + 1); else ui.lengthIndex = Math.min(PROGRAMME_LENGTHS.length - 1, ui.lengthIndex + 1); }
     else if (a === 'Tab') ui.focus = ui.focus === 'shows' ? 'refits' : 'shows';
-    else if (/^Digit[1-9]$/.test(a)) { const i = Number(a.slice(5)) - 1; if (i < ALL_SHOWS.length) { ui.showIndex = i; ui.focus = 'shows'; } }
+    else if (/^Digit[1-6]$/.test(a)) { const v = Number(a.slice(5)) - 1; ui.showIndex = ALL_SHOWS.findIndex((s) => s.venueIndex === v); ui.focus = 'shows'; }
     else if (a === 'confirm') {
-      if (ui.focus === 'refits') { if (buyRefit(state.career, REFITS[ui.refitIndex].id)) save(); }
+      if (onPlanes) { if (choosePlane(state.career, AIRFRAMES[ui.planeIndex].id)) save(); }
+      else if (ui.focus === 'refits') { if (buyRefit(state.career, refitsFor(state.career.plane)[ui.refitIndex].id)) save(); }
       else if (isUnlocked(state.career, ui.showIndex)) startShow(ui.showIndex, ui.lengthIndex);
     } else if (a === 'mute') setMuted(state.audio, !state.audio.muted);
   }
@@ -206,10 +212,14 @@ export function renderFlying(run, scene, cam) {
     const onSlope = Math.abs(dev) < 15 ? 'ON GLIDESLOPE' : dev > 0 ? 'HIGH' : 'LOW';
     if (at) pins.push({ at, lines: [`RUNWAY ${dir > 0 ? '09' : '27'}`, `${(d / 1852).toFixed(1)} NM · ${onSlope}`] });
   }
-  drawSmoke(ctx, P, ribbonSegments(run.smoke, run.t, run.windVec), scene);
-  if (cam.mode !== 'cockpit') drawAircraft(ctx, P, run.flight, run.plane.paint, scene, run.t);
+  if (run.figure?.ribbon) drawRibbon(ctx, P, run.figure, run.ribbonCut, scene);
+  const lead = leadPosition(run);
+  if (lead) drawLeadAircraft(ctx, P, lead, scene, run.t);
+  drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H));
+  if (cam.mode !== 'cockpit') drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut);
+  if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
   if (cam.mode === 'cockpit') drawCockpitFrame();
-  const view = { pins, gateDist: distanceToGate(run) };
+  const view = { pins, gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
   state.regions = [];
   if (hud.decision && run.decision) {
@@ -253,6 +263,7 @@ function drawCockpitFrame() {
 // ---------------------------------------------------------------- loop
 
 function frame(ts) {
+  resetFit();
   const dt = Math.min(0.1, (ts - (state.last || ts)) / 1000);
   state.last = ts;
   if (state.mode === 'flying') {
@@ -270,7 +281,7 @@ function frame(ts) {
     updateAudio(state.audio, null, false);
   } else if (state.mode === 'debrief') {
     debriefKeys(takeActions(state.inp));
-    if (state.mode === 'debrief') state.regions = drawDebrief(ctx, W, H, state.run, state.debrief, state.fresh);
+    if (state.mode === 'debrief') state.regions = drawDebrief(ctx, W, H, state.run, state.debrief, state.fresh, state.career);
   }
   requestAnimationFrame(frame);
 }
@@ -285,9 +296,15 @@ fit();
 
 if (params.has('shot')) {
   prepareShot(params.get('shot'), Number(params.get('seed') ?? 1), {
-    state, W, H, ctx, renderFlying, startShow, drawCareerBoard, drawDebrief, currentPlane, bankShow, buyRefit,
+    state, W, H, ctx, renderFlying, startShow, drawCareerBoard, drawDebrief, currentPlane, bankShow, buyRefit, choosePlane,
   });
-  document.title = 'SHOT READY';
+  const fit = fitProblems();
+  const report = document.createElement('pre');
+  report.id = 'fit-report';
+  report.style.display = 'none';
+  report.textContent = JSON.stringify(fit);
+  document.body.appendChild(report);
+  document.title = `SHOT READY · FIT ${fit.length}`;
   window.__shotReady = true;
 } else {
   requestAnimationFrame(frame);

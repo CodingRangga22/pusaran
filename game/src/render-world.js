@@ -1,44 +1,76 @@
-// The world in one painterly style: graded sky, sun and clouds, a skyline of hills and
-// the volcano cone, the sea with its glint, the coast, fields, the airfield with its
-// numbered runway, hangars and tower, the crowd line, trees, and the display box markers.
+// The world in one warm painterly style, built per venue from its terrain data: graded
+// sky with sun or moon and stars, clouds, a skyline of hills and the venue's volcano, the
+// sea with its lagoon, surf and glint, the coastline and beach, fields or rice terraces,
+// forest, a town or harbour with boats and a breakwater, a lighthouse, the airfield with
+// its numbered runway, hangars and tower, the crowd line, depth haze toward the horizon,
+// and at night the runway, town and harbour lights. Also the ribbon masts and the smoke.
 
 import { BOX, CROWD_LINE_Z, RUNWAY, SHOW_AXIS_Z, fromShow } from './display-box.js';
-import { coastZ } from './terrain.js';
-import { LIGHTS } from './shows.js';
+import { DEFAULT_TERRAIN, coastZ } from './terrain.js';
+import { showLight } from './shows.js';
 import { makeRng, hashSeed } from './random.js';
 import { css, hazed, mix, rgb, shade } from './color.js';
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
+const SMOKE_DRAW_WIDTH = 1.7; // the ribbon is drawn at the same larger-than-life scale as the aircraft
 
-/** Static scenery for a show, built once from its seed and light. */
+/** Static scenery for a show, built once from its seed, its venue's terrain and its light. */
 export function createScene(show, seed) {
-  const light = LIGHTS[show.light] ?? LIGHTS.evening;
+  const light = showLight(show);
+  const T = show.venue?.terrain ?? DEFAULT_TERRAIN;
+  const coast = (x) => coastZ(x, T);
   const rng = makeRng(hashSeed(seed, show.venue?.id ?? 'venue', 'scene'));
   const az = light.sunAz * DEG, el = light.sunEl * DEG;
   const sunDir = normalize(v3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)));
   const land = rgb(light.land);
-  const fieldTints = [[0.95, 1.05, 0.8], [1.15, 1.05, 0.7], [0.85, 0.95, 0.75], [1.25, 1.1, 0.75], [0.8, 0.9, 0.7], [1.05, 1.12, 0.85]];
+  const town = T.town ? { ...T.town, z: coast(T.town.x) - 70 } : null;
+  const nearTown = (x, z, pad = 0) => town && Math.abs(x - town.x) < 260 * town.size + pad && z > town.z - 240 * town.size - pad;
+  const airfield = (x, z) => (Math.abs(x) < 1050 && z > 90 && z < 640) || (Math.abs(x) < 950 && z > -260 && z < 120);
+  const fieldTints = T.terraces
+    ? [[0.9, 1.12, 0.85], [0.8, 1.05, 0.95], [1.0, 1.18, 0.8], [0.85, 1.0, 1.05], [1.1, 1.15, 0.75]]
+    : [[0.95, 1.05, 0.8], [1.15, 1.05, 0.7], [0.85, 0.95, 0.75], [1.25, 1.1, 0.75], [0.8, 0.9, 0.7], [1.05, 1.12, 0.85]];
   const fields = [];
   for (let x = -4200; x < 4200; x += 300) {
-    for (let z = -3000; z < 1200; z += 260) {
+    for (let z = -3000; z < 1600; z += 260) {
       const cx = x + 150, cz = z + 130;
-      if (cz > coastZ(cx) - 90) continue;
-      if (Math.abs(cx) < 1000 && cz > 120 && cz < 600) continue; // airfield grass is drawn separately
-      if (Math.abs(cx) < 900 && cz > -220 && cz < 120) continue; // crowd enclosure
+      if (cz > coast(cx) - 90) continue;
+      if (airfield(cx, cz) || nearTown(cx, cz, 60)) continue;
       const t = rng.pick(fieldTints);
       const jitter = rng.range(-30, 30);
       fields.push({
         pts: [v3(x + 8, 0, z + 8 + jitter * 0.3), v3(x + 292, 0, z + 8), v3(x + 292, 0, z + 252), v3(x + 8, 0, z + 252 - jitter * 0.3)],
         color: [land[0] * t[0], land[1] * t[1], land[2] * t[2]],
-        rows: rng.chance(0.35),
+        rows: T.terraces ? true : rng.chance(0.35),
+        terrace: Boolean(T.terraces),
       });
     }
   }
+  // Forest: irregular dark patches with a stipple of crowns, density from the terrain.
+  const forests = [];
+  const nForest = Math.round(10 + 70 * (T.forest ?? 0.4));
+  for (let i = 0; i < nForest; i++) {
+    const cx = rng.range(-5200, 5200), cz = rng.range(-3600, 1400);
+    const r = rng.range(140, 420);
+    if (cz + r > coast(cx) - 60 || airfield(cx, cz) || Math.hypot(cx, cz - 300) < 1100 || nearTown(cx, cz, r)) continue;
+    const pts = [];
+    const n = 11;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const rr = r * rng.range(0.65, 1.1);
+      pts.push(v3(cx + Math.cos(a) * rr * 1.4, 0.01, cz + Math.sin(a) * rr));
+    }
+    const crowns = Array.from({ length: 70 }, () => {
+      const a = rng.range(0, Math.PI * 2), d = Math.sqrt(rng.next()) * r * 0.85;
+      return { x: cx + Math.cos(a) * d * 1.4, z: cz + Math.sin(a) * d, r: rng.range(7, 13), tone: rng.range(0.7, 1.25) };
+    });
+    forests.push({ pts, crowns, cx, cz, tone: rng.range(0.85, 1.05) });
+  }
   const objects = [];
-  const okTree = (x, z) => z < coastZ(x) - 40 && !(Math.abs(x) < 1050 && z > 90 && z < 620) && !(Math.abs(x) < 950 && z > -260 && z < 110);
-  for (let i = 0; i < 520; i++) {
-    const cluster = { x: rng.range(-3800, 3800), z: rng.range(-2800, 900) };
+  const okTree = (x, z) => z < coast(x) - 40 && !airfield(x, z) && !nearTown(x, z, 20);
+  const nTrees = Math.round(260 + 420 * (T.forest ?? 0.4));
+  for (let i = 0; i < nTrees; i++) {
+    const cluster = { x: rng.range(-3800, 3800), z: rng.range(-2800, 1300) };
     const n = rng.int(5) + 1;
     for (let j = 0; j < n; j++) {
       const x = cluster.x + rng.range(-45, 45), z = cluster.z + rng.range(-45, 45);
@@ -46,11 +78,39 @@ export function createScene(show, seed) {
     }
   }
   // Palms along the shore.
-  for (let x = -2600; x < 2600; x += rng.range(30, 70)) {
-    const z = coastZ(x) - rng.range(30, 60);
-    if (!(Math.abs(x) < 1050 && z < 620)) objects.push({ kind: 'palm', pos: v3(x, 0, z), h: rng.range(11, 16), lean: rng.range(-0.3, 0.3) });
+  const palmStep = 50 / (T.palms ?? 1);
+  for (let x = -2600; x < 2600; x += rng.range(palmStep * 0.6, palmStep * 1.4)) {
+    const z = coast(x) - rng.range(30, 60);
+    if (!(Math.abs(x) < 1050 && z < 640) && !nearTown(x, z)) objects.push({ kind: 'palm', pos: v3(x, 0, z), h: rng.range(11, 16), lean: rng.range(-0.3, 0.3) });
   }
-  const hangarColors = ['#c9cfd2', '#b8c3c9', '#d4cdbd', '#aebfc4'];
+  // Town or harbour: whitewashed houses with terracotta roofs, a quay, boats, a breakwater.
+  const lights = [];
+  if (town) {
+    const roofs = ['#b8553a', '#c4683f', '#a64a35', '#cf7a48', '#8f4a3a'];
+    const walls = ['#f1e6d2', '#e9d9bd', '#f4efe4', '#dcc7a6', '#efd9b4'];
+    const nHouses = Math.round(70 * town.size);
+    for (let i = 0; i < nHouses; i++) {
+      const x = town.x + rng.range(-240, 240) * town.size;
+      const z = coast(x) - rng.range(45, 260 * town.size);
+      if (airfield(x, z)) continue;
+      const w = rng.range(12, 22), d = rng.range(10, 16), h = rng.range(5, 10) * (rng.chance(0.15) ? 1.8 : 1);
+      objects.push({ kind: 'house', pos: v3(x, 0, z), w, d, h, color: rng.pick(walls), roof: rng.pick(roofs) });
+      if (rng.chance(0.6)) lights.push({ x, y: h * 0.5, z: z - d / 2, c: '255,196,120', r: 5 });
+    }
+    objects.push({ kind: 'mosque', pos: v3(town.x + 40 * town.size, 0, coast(town.x + 40) - 150 * town.size) });
+    if (town.harbour) {
+      const qz = coast(town.x);
+      objects.push({ kind: 'quay', pos: v3(town.x, 0, qz), len: 260 * town.size });
+      objects.push({ kind: 'breakwater', pos: v3(town.x - 160 * town.size, 0, qz), len: 300 + 120 * town.size });
+      for (let i = 0; i < Math.round(14 * town.size); i++) {
+        const bx = town.x + rng.range(-180, 180) * town.size, bz = qz + rng.range(30, 200);
+        objects.push({ kind: 'boat', pos: v3(bx, 0, bz), len: rng.range(9, 18), heading: rng.range(-0.4, 0.4), color: rng.pick(['#c0392b', '#2d6fb0', '#f2c230', '#1f8a70', '#f4efe4']) });
+        lights.push({ x: bx, y: 2, z: bz, c: '255,220,150', r: 4 });
+      }
+    }
+  }
+  if (T.lighthouse) objects.push({ kind: 'lighthouse', pos: v3(T.lighthouse.x, 0, coast(T.lighthouse.x) - 30) });
+  const hangarColors = ['#d6cbb8', '#c9bfae', '#ddd2bf', '#c2b8a6'];
   for (let i = 0; i < 4; i++) {
     objects.push({ kind: 'hangar', pos: v3(220 + i * 125, 0, 520), w: 96, d: 64, h: 24, color: hangarColors[i], label: `${i + 1}` });
   }
@@ -67,12 +127,19 @@ export function createScene(show, seed) {
   }
   for (let i = 0; i < 9; i++) objects.push({ kind: 'tent', pos: v3(-440 + i * 110, 0, -36), w: 18, d: 12, h: 7, color: ['#f4f0e6', '#c93b30', '#2d5d9f'][i % 3] });
   for (let i = 0; i < 140; i++) objects.push({ kind: 'car', pos: v3(rng.range(-600, 600), 0, rng.range(-150, -80)), color: rng.pick(['#cfd5d8', '#a63a2c', '#26466e', '#e8e4da', '#2b2f33', '#c9a347']) });
+  // Night lights: runway edges, apron, crowd lanterns.
+  for (let x = -RUNWAY.halfLength; x <= RUNWAY.halfLength; x += 50) for (const side of [-1, 1]) lights.push({ x, y: 0.5, z: RUNWAY.z + side * (RUNWAY.halfWidth + 2), c: '255,236,180', r: 3.5 });
+  for (let x = -520; x <= 520; x += 26) lights.push({ x, y: 4, z: CROWD_LINE_Z - 4, c: ['255,120,80', '255,210,90', '120,200,255'][Math.abs(Math.round(x / 26)) % 3], r: 5 });
   const clouds = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < (light.night ? 5 : 12); i++) {
     const a = rng.range(0, Math.PI * 2), d = rng.range(3500, 9000);
     clouds.push({ pos: v3(Math.sin(a) * d, rng.range(900, 1700), Math.cos(a) * d), puffs: Array.from({ length: 5 }, () => ({ dx: rng.range(-260, 260), dy: rng.range(-40, 80), r: rng.range(140, 300) })) });
   }
-  return { show, light, sunDir, fields, objects, people, clouds, seed };
+  const stars = light.night ? Array.from({ length: 260 }, () => {
+    const a = rng.range(0, Math.PI * 2), e = Math.asin(rng.range(0.05, 1));
+    return { d: v3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), r: rng.range(0.6, 1.8), a: rng.range(0.4, 1) };
+  }) : [];
+  return { show, light, T, coast, sunDir, fields, forests, objects, people, clouds, stars, lights, seed };
 }
 
 // ---------------------------------------------------------------- sky and skyline
@@ -114,6 +181,29 @@ function drawSky(ctx, P, scene, W, H) {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
 
+  if (L.night) {
+    // Stars, then the moon with its halo.
+    for (const st of scene.stars) {
+      const p = P.projectDir(st.d);
+      if (!p || p.x < -2 || p.x > W + 2 || p.y < -2 || p.y > H) continue;
+      ctx.fillStyle = `rgba(235,235,255,${st.a})`;
+      ctx.fillRect(p.x, p.y, st.r, st.r);
+    }
+    const m = P.projectDir(scene.sunDir);
+    if (m) {
+      const glow = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, 160);
+      glow.addColorStop(0, 'rgba(230,230,255,0.5)');
+      glow.addColorStop(0.15, 'rgba(180,190,240,0.18)');
+      glow.addColorStop(1, 'rgba(180,190,240,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(m.x - 170, m.y - 170, 340, 340);
+      ctx.fillStyle = '#f3f0e2';
+      ctx.beginPath(); ctx.arc(m.x, m.y, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(160,160,170,0.35)';
+      ctx.beginPath(); ctx.arc(m.x - 4, m.y - 2, 3, 0, Math.PI * 2); ctx.arc(m.x + 4, m.y + 4, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    return hz;
+  }
   // Sun glow and disk.
   const s = P.projectDir(scene.sunDir);
   if (s) {
@@ -134,8 +224,8 @@ function drawSky(ctx, P, scene, W, H) {
 
 function drawClouds(ctx, P, scene) {
   const L = scene.light;
-  const lightC = mix([255, 252, 245], rgb('#ffd6a0'), 0.35 * L.warm);
-  const shadowC = mix(rgb(L.sky[1]), [90, 100, 130], 0.4);
+  const lightC = L.night ? [70, 74, 100] : mix([255, 252, 245], rgb('#ffd6a0'), 0.35 * L.warm);
+  const shadowC = L.night ? [30, 34, 54] : mix(rgb(L.sky[1]), [90, 100, 130], 0.4);
   const list = scene.clouds.map((c) => ({ c, d: P.depth(c.pos) })).filter((x) => x.d > 100).sort((a, b) => b.d - a.d);
   for (const { c } of list) {
     for (const puff of c.puffs) {
@@ -155,19 +245,12 @@ function drawClouds(ctx, P, scene) {
   }
 }
 
-/** Elevation profile (degrees) of each skyline layer by azimuth (degrees). */
-const SKYLINE = [
-  { tone: 0.62, fade: 0.75, el: (a) => 0.7 + 0.5 * Math.sin(a * 0.07) + 0.35 * Math.sin(a * 0.19 + 1) + 0.2 * Math.sin(a * 0.43) },
-  { tone: 0.7, fade: 0.55, el: (a) => (inArc(a, 120, 280) ? 1.7 + 0.9 * Math.sin(a * 0.11) + 0.6 * Math.sin(a * 0.31 + 2) + 0.3 * Math.sin(a * 0.9) : -1) },
-  { tone: 0.66, fade: 0.38, volcano: true, el: (a) => volcanoEl(a) },
-];
-const VOLCANO_AZ = 292;
 function inArc(a, lo, hi) {
   const x = ((a % 360) + 360) % 360;
   return x >= lo && x <= hi;
 }
-function volcanoEl(a) {
-  let d = a - VOLCANO_AZ;
+function volcanoEl(a, az) {
+  let d = a - az;
   d = ((d + 540) % 360) - 180;
   const half = 16;
   if (Math.abs(d) > half) return 0.4 + 0.3 * Math.sin(a * 0.2);
@@ -177,12 +260,23 @@ function volcanoEl(a) {
   return e;
 }
 
+/** Elevation profile (degrees) of each skyline layer by azimuth, scaled by the venue's hills. */
+function skylineLayers(T) {
+  const H = T.hills ?? 1;
+  const layers = [
+    { tone: 0.62, fade: 0.75, el: (a) => H * (0.7 + 0.5 * Math.sin(a * 0.07) + 0.35 * Math.sin(a * 0.19 + 1) + 0.2 * Math.sin(a * 0.43)) },
+    { tone: 0.7, fade: 0.55, el: (a) => (inArc(a, 120, 280) ? H * (1.7 + 0.9 * Math.sin(a * 0.11) + 0.6 * Math.sin(a * 0.31 + 2) + 0.3 * Math.sin(a * 0.9)) : -1) },
+  ];
+  if (T.volcanoAz != null) layers.push({ tone: 0.66, fade: 0.38, volcano: T.volcanoAz, el: (a) => volcanoEl(a, T.volcanoAz) });
+  return layers;
+}
+
 function drawSkyline(ctx, P, scene) {
   const L = scene.light;
   const yaw = Math.atan2(P.cam.fwd.x, P.cam.fwd.z) / DEG;
   const hazeC = rgb(L.haze);
-  const base = mix(rgb(L.sky[0]), rgb('#4a5a66'), 0.5);
-  for (const layer of SKYLINE) {
+  const base = mix(rgb(L.sky[0]), rgb('#5a5a58'), 0.5);
+  for (const layer of skylineLayers(scene.T)) {
     const top = [], bottom = [];
     for (let k = -95; k <= 95; k += 1.5) {
       const a = yaw + k;
@@ -201,18 +295,18 @@ function drawSkyline(ctx, P, scene) {
     for (let i = bottom.length - 1; i >= 0; i--) ctx.lineTo(bottom[i].x, bottom[i].y);
     ctx.closePath();
     ctx.fill();
-    if (layer.volcano) drawVolcanoDetail(ctx, P, scene, col);
+    if (layer.volcano != null) drawVolcanoDetail(ctx, P, scene, col, layer.volcano);
   }
 }
 
-function drawVolcanoDetail(ctx, P, scene, col) {
+function drawVolcanoDetail(ctx, P, scene, col, VAZ) {
   const L = scene.light;
   const at = (az, el) => P.projectDir(normalize(v3(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), Math.cos(az * DEG) * Math.cos(el * DEG))));
   // Sunlit flank and gullies.
-  const sunSide = Math.sin((L.sunAz - VOLCANO_AZ) * DEG) > 0 ? 1 : -1;
-  const peak = at(VOLCANO_AZ, 6.4);
-  const foot = at(VOLCANO_AZ + sunSide * 15, 0.3);
-  const footIn = at(VOLCANO_AZ + sunSide * 3, 0.3);
+  const sunSide = Math.sin((L.sunAz - VAZ) * DEG) > 0 ? 1 : -1;
+  const peak = at(VAZ, 6.4);
+  const foot = at(VAZ + sunSide * 15, 0.3);
+  const footIn = at(VAZ + sunSide * 3, 0.3);
   if (peak && foot && footIn) {
     ctx.fillStyle = css(mix(col, rgb('#ffcf99'), 0.22 * L.warm + 0.05));
     ctx.beginPath();
@@ -226,18 +320,19 @@ function drawVolcanoDetail(ctx, P, scene, col) {
   ctx.lineWidth = 1.2;
   for (let i = -4; i <= 4; i++) {
     if (i === 0) continue;
-    const a = at(VOLCANO_AZ + i * 0.5, 5.8 - Math.abs(i) * 0.25);
-    const b = at(VOLCANO_AZ + i * 2.6, 0.8);
+    const a = at(VAZ + i * 0.5, 5.8 - Math.abs(i) * 0.25);
+    const b = at(VAZ + i * 2.6, 0.8);
     if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
   }
-  // Plume drifting from the crater.
+  // Plume drifting from the crater (a red glow at night).
   for (let i = 0; i < 7; i++) {
-    const p = at(VOLCANO_AZ + i * 1.3, 6.6 + i * 0.75);
+    const p = at(VAZ + i * 1.3, 6.6 + i * 0.75);
     if (!p) continue;
     const r = 10 + i * 7;
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    g.addColorStop(0, `rgba(235,228,220,${0.5 - i * 0.05})`);
-    g.addColorStop(1, 'rgba(235,228,220,0)');
+    const c = L.night ? '255,120,70' : '235,228,220';
+    g.addColorStop(0, `rgba(${c},${(L.night ? 0.35 : 0.5) - i * 0.05})`);
+    g.addColorStop(1, `rgba(${c},0)`);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -259,47 +354,81 @@ function fillPoly(ctx, P, pts, color, alpha = 1) {
   return true;
 }
 
-function coastline(x0, x1, step, off = 0) {
+function coastline(scene, x0, x1, step, off = 0) {
+  const base = scene.T.coast[0];
   const pts = [];
-  for (let x = x0; x <= x1; x += step) pts.push(v3(x, 0, (Math.abs(x) < 6000 ? coastZ(x) : 860) + off));
+  for (let x = x0; x <= x1; x += step) pts.push(v3(x, 0, (Math.abs(x) < 6000 ? scene.coast(x) : base) + off));
   return pts;
 }
 
-function drawGround(ctx, P, scene, hz, W, H) {
+/** A cheap deterministic hash in [0, 1) for scattering texture. */
+const hash01 = (a, b) => {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+function drawGround(ctx, P, scene, hz) {
   const L = scene.light;
   const cam = P.cam.pos;
+  const base = scene.T.coast[0];
   const land = rgb(L.land), sea = rgb(L.sea), haze = rgb(L.haze);
   // Sea, then land over it up to the coast.
-  fillPoly(ctx, P, [v3(-FAR, 0, 700), v3(FAR, 0, 700), v3(FAR, 0, FAR), v3(-FAR, 0, FAR)], hazed(sea, haze, 3000));
-  const near = coastline(-6000, 6000, 60);
-  fillPoly(ctx, P, [v3(-FAR, 0, -FAR), v3(FAR, 0, -FAR), v3(FAR, 0, 860), v3(6000, 0, 860), ...near.slice().reverse(), v3(-6000, 0, 860), v3(-FAR, 0, 860)], hazed(land, haze, 2500));
-  // Beach and surf.
+  fillPoly(ctx, P, [v3(-FAR, 0, base - 500), v3(FAR, 0, base - 500), v3(FAR, 0, FAR), v3(-FAR, 0, FAR)], hazed(sea, haze, 3000));
+  const near = coastline(scene, -6000, 6000, 60);
+  // Shallows and lagoon: a lighter band of sea along the shore.
+  const shallow = mix(sea, rgb(L.night ? '#1d3040' : '#5fc2bc'), 0.45);
   for (let i = 0; i < near.length - 1; i++) {
     const a = near[i], b = near[i + 1];
     const d = Math.hypot(a.x - cam.x, a.z - cam.z);
     if (d > 9000) continue;
-    fillPoly(ctx, P, [v3(a.x, 0, a.z - 26), v3(b.x, 0, b.z - 26), v3(b.x, 0, b.z + 4), v3(a.x, 0, a.z + 4)], hazed(rgb('#e6d3a3'), haze, d));
-    fillPoly(ctx, P, [v3(a.x, 0, a.z + 4), v3(b.x, 0, b.z + 4), v3(b.x, 0, b.z + 14), v3(a.x, 0, a.z + 14)], hazed(rgb('#eef3ee'), haze, d), 0.75);
+    fillPoly(ctx, P, [v3(a.x, 0, a.z), v3(b.x, 0, b.z), v3(b.x, 0, b.z + 140), v3(a.x, 0, a.z + 140)], hazed(shallow, haze, d), 0.55);
   }
-  // Fields, far first.
-  const fs = scene.fields.map((f) => ({ f, d: Math.hypot(f.pts[0].x + 150 - cam.x, f.pts[0].z + 130 - cam.z) })).filter((x) => x.d < 9000).sort((a, b) => b.d - a.d);
-  for (const { f, d } of fs) {
-    if (fillPoly(ctx, P, f.pts, hazed(f.color, haze, d)) && f.rows && d < 1800) {
-      ctx.strokeStyle = css(shade(hazed(f.color, haze, d), 0.85), 0.5);
-      ctx.lineWidth = 1;
-      for (let k = 1; k < 6; k++) {
-        const t = k / 6;
-        const a = P.project(v3(f.pts[0].x + 284 * t, 0, f.pts[0].z));
-        const b = P.project(v3(f.pts[0].x + 284 * t, 0, f.pts[2].z));
+  // Wave crests: short light dashes across the near sea.
+  if (!L.night) {
+    ctx.strokeStyle = css(hazed(mix(sea, [255, 255, 255], 0.45), haze, 1500), 0.55);
+    ctx.lineWidth = 1.2;
+    for (let gx = Math.floor((cam.x - 3000) / 90) * 90; gx < cam.x + 3000; gx += 90) {
+      for (let row = 0; row < 26; row++) {
+        const z = scene.coast(gx) + 60 + row * 70 + hash01(gx, row) * 40;
+        const x = gx + hash01(row, gx) * 60;
+        const d = Math.hypot(x - cam.x, z - cam.z);
+        if (d > 3200) continue;
+        const a = P.project(v3(x, 0, z)), b = P.project(v3(x + 22, 0, z + 2));
         if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
       }
     }
   }
-  // Sun glint on the sea.
+  fillPoly(ctx, P, [v3(-FAR, 0, -FAR), v3(FAR, 0, -FAR), v3(FAR, 0, base), v3(6000, 0, base), ...near.slice().reverse(), v3(-6000, 0, base), v3(-FAR, 0, base)], hazed(land, haze, 2500));
+  // Beach and surf.
+  const beach = rgb(L.night ? '#4a4638' : L.beach ?? '#e6d3a3');
+  for (let i = 0; i < near.length - 1; i++) {
+    const a = near[i], b = near[i + 1];
+    const d = Math.hypot(a.x - cam.x, a.z - cam.z);
+    if (d > 9000) continue;
+    fillPoly(ctx, P, [v3(a.x, 0, a.z - 30), v3(b.x, 0, b.z - 30), v3(b.x, 0, b.z + 4), v3(a.x, 0, a.z + 4)], hazed(beach, haze, d));
+    fillPoly(ctx, P, [v3(a.x, 0, a.z + 4), v3(b.x, 0, b.z + 4), v3(b.x, 0, b.z + 16), v3(a.x, 0, a.z + 16)], hazed(rgb(L.night ? '#6a7280' : '#f4f6f0'), haze, d), 0.8);
+  }
+  // Fields (or rice terraces), far first.
+  const fs = scene.fields.map((f) => ({ f, d: Math.hypot(f.pts[0].x + 150 - cam.x, f.pts[0].z + 130 - cam.z) })).filter((x) => x.d < 9000).sort((a, b) => b.d - a.d);
+  for (const { f, d } of fs) {
+    if (fillPoly(ctx, P, f.pts, hazed(f.color, haze, d)) && f.rows && d < 2200) {
+      ctx.strokeStyle = f.terrace ? css(mix(hazed(f.color, haze, d), [200, 230, 220], 0.35), 0.7) : css(shade(hazed(f.color, haze, d), 0.85), 0.5);
+      ctx.lineWidth = f.terrace ? 1.4 : 1;
+      const n = f.terrace ? 9 : 6;
+      for (let k = 1; k < n; k++) {
+        const t = k / n;
+        const a = f.terrace ? P.project(v3(f.pts[0].x, 0, f.pts[0].z + 244 * t)) : P.project(v3(f.pts[0].x + 284 * t, 0, f.pts[0].z));
+        const b = f.terrace ? P.project(v3(f.pts[1].x, 0, f.pts[0].z + 244 * t + 12 * Math.sin(k))) : P.project(v3(f.pts[0].x + 284 * t, 0, f.pts[2].z));
+        if (a && b) { ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+      }
+    }
+  }
+  drawForests(ctx, P, scene);
+  // Sun glint on the sea (moon path at night).
   const g = P.projectDir(normalize(v3(scene.sunDir.x, -scene.sunDir.y * 0.6, scene.sunDir.z)));
   if (g) {
     const grd = ctx.createRadialGradient(g.x, g.y, 0, g.x, g.y, 260);
-    grd.addColorStop(0, `rgba(255,236,200,${0.55 * (0.5 + 0.5 * L.warm)})`);
+    grd.addColorStop(0, L.night ? 'rgba(200,210,255,0.3)' : `rgba(255,236,200,${0.55 * (0.5 + 0.5 * L.warm)})`);
     grd.addColorStop(1, 'rgba(255,236,200,0)');
     ctx.fillStyle = grd;
     ctx.beginPath();
@@ -307,11 +436,12 @@ function drawGround(ctx, P, scene, hz, W, H) {
     ctx.fill();
   }
   drawAirfield(ctx, P, scene);
-  // Distance haze over the ground near the horizon.
+  // Depth haze: a band that thickens toward the horizon over land and sea.
   if (hz) {
-    const grd = ctx.createLinearGradient(hz.mid.x, hz.mid.y, hz.mid.x + hz.nx * 170, hz.mid.y + hz.ny * 170);
-    grd.addColorStop(0, css(haze, 0.8));
-    grd.addColorStop(0.35, css(haze, 0.35));
+    const grd = ctx.createLinearGradient(hz.mid.x, hz.mid.y, hz.mid.x + hz.nx * 260, hz.mid.y + hz.ny * 260);
+    grd.addColorStop(0, css(haze, L.night ? 0.5 : 0.92));
+    grd.addColorStop(0.18, css(haze, L.night ? 0.3 : 0.6));
+    grd.addColorStop(0.5, css(haze, L.night ? 0.1 : 0.22));
     grd.addColorStop(1, css(haze, 0));
     ctx.fillStyle = grd;
     const ex = hz.B.x - hz.A.x, ey = hz.B.y - hz.A.y;
@@ -320,12 +450,37 @@ function drawGround(ctx, P, scene, hz, W, H) {
     ctx.beginPath();
     ctx.moveTo(hz.mid.x - ux - hz.nx * 2, hz.mid.y - uy - hz.ny * 2);
     ctx.lineTo(hz.mid.x + ux - hz.nx * 2, hz.mid.y + uy - hz.ny * 2);
-    ctx.lineTo(hz.mid.x + ux + hz.nx * 400, hz.mid.y + uy + hz.ny * 400);
-    ctx.lineTo(hz.mid.x - ux + hz.nx * 400, hz.mid.y - uy + hz.ny * 400);
+    ctx.lineTo(hz.mid.x + ux + hz.nx * 600, hz.mid.y + uy + hz.ny * 600);
+    ctx.lineTo(hz.mid.x - ux + hz.nx * 600, hz.mid.y - uy + hz.ny * 600);
     ctx.closePath();
     ctx.fill();
   }
-  void W; void H;
+}
+
+/** Forest patches: a dark canopy with a stipple of sunlit and shaded crowns up close. */
+function drawForests(ctx, P, scene) {
+  const L = scene.light;
+  const cam = P.cam.pos;
+  const haze = rgb(L.haze);
+  const leaf = rgb(L.night ? '#1a2216' : '#3d5a2a');
+  const list = scene.forests.map((f) => ({ f, d: Math.hypot(f.cx - cam.x, f.cz - cam.z) })).filter((x) => x.d < 11000).sort((a, b) => b.d - a.d);
+  for (const { f, d } of list) {
+    const c = hazed(shade(leaf, f.tone), haze, d);
+    if (!fillPoly(ctx, P, f.pts, c)) continue;
+    if (d > 4200) continue;
+    const lightC = hazed(mix(shade(leaf, 1.3), rgb('#d9c27a'), 0.25 * L.warm), haze, d);
+    const darkC = hazed(shade(leaf, 0.62), haze, d);
+    for (const k of f.crowns) {
+      const p = P.project(v3(k.x, 2, k.z));
+      if (!p) continue;
+      const r = (k.r * P.focal) / p.z;
+      if (r < 0.7) continue;
+      ctx.fillStyle = css(darkC);
+      ctx.beginPath(); ctx.ellipse(p.x, p.y + r * 0.25, r, r * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = css(k.tone > 1 ? lightC : mix(lightC, darkC, 0.5));
+      ctx.beginPath(); ctx.ellipse(p.x - r * 0.2, p.y - r * 0.1, r * 0.62, r * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
 }
 
 /** Seven-segment digits laid on the runway, in local (along, across) metres. */
@@ -402,7 +557,7 @@ function drawAirfield(ctx, P, scene) {
 
 // ---------------------------------------------------------------- objects
 
-function box(ctx, P, scene, c, w, d, h, color, dist, roof) {
+function box(ctx, P, scene, c, w, d, h, color, dist, roof, roofColor = '#7f8a8f') {
   const haze = rgb(scene.light.haze);
   const base = rgb(color);
   const sun = scene.sunDir;
@@ -422,7 +577,7 @@ function box(ctx, P, scene, c, w, d, h, color, dist, roof) {
   }
   const rh = roof ?? 0;
   if (rh > 0) {
-    const rc = shade(rgb('#7f8a8f'), 1);
+    const rc = rgb(roofColor);
     fillPoly(ctx, P, [v3(x0, h, z0), v3(x1, h, z0), v3(x1, h + rh, c.z), v3(x0, h + rh, c.z)], hazed(shade(rc, 0.75 + 0.5 * Math.max(0, -sun.z)), haze, dist));
     fillPoly(ctx, P, [v3(x0, h, z1), v3(x1, h, z1), v3(x1, h + rh, c.z), v3(x0, h + rh, c.z)], hazed(shade(rc, 0.75 + 0.5 * Math.max(0, sun.z)), haze, dist));
   } else {
@@ -500,6 +655,39 @@ function drawObjects(ctx, P, scene) {
       const glass = [v3(o.pos.x - 6, 20, o.pos.z - 6), v3(o.pos.x + 6, 20, o.pos.z - 6), v3(o.pos.x + 6, 25, o.pos.z - 6), v3(o.pos.x - 6, 25, o.pos.z - 6)];
       fillPoly(ctx, P, glass, hazed(rgb('#5d8fae'), haze, d));
       box(ctx, P, scene, v3(o.pos.x, 25, o.pos.z), 13, 13, 1.2, '#e9e4d8', d);
+    } else if (o.kind === 'house') {
+      box(ctx, P, scene, o.pos, o.w, o.d, o.h, o.color, d, Math.min(o.w, o.d) * 0.35, o.roof);
+    } else if (o.kind === 'mosque') {
+      box(ctx, P, scene, o.pos, 26, 26, 12, '#efe6d4', d);
+      const top = P.project(v3(o.pos.x, 12, o.pos.z));
+      if (top) {
+        const r = (11 * P.focal) / top.z;
+        ctx.fillStyle = css(hazed(rgb('#3f8f7a'), haze, d));
+        ctx.beginPath(); ctx.ellipse(top.x, top.y, r, r * 0.9, 0, Math.PI, Math.PI * 2); ctx.fill();
+      }
+      box(ctx, P, scene, v3(o.pos.x + 18, 0, o.pos.z), 4, 4, 30, '#f4efe4', d);
+    } else if (o.kind === 'quay') {
+      fillPoly(ctx, P, [v3(o.pos.x - o.len / 2, 0.3, o.pos.z - 8), v3(o.pos.x + o.len / 2, 0.3, o.pos.z - 8), v3(o.pos.x + o.len / 2, 0.3, o.pos.z + 14), v3(o.pos.x - o.len / 2, 0.3, o.pos.z + 14)], hazed(rgb('#b9b2a2'), haze, d));
+      for (let k = -2; k <= 2; k++) box(ctx, P, scene, v3(o.pos.x + k * o.len * 0.2, 0, o.pos.z - 26), 30, 16, 7, k % 2 ? '#c9563c' : '#3f7fa8', d);
+    } else if (o.kind === 'breakwater') {
+      const w = 7;
+      fillPoly(ctx, P, [v3(o.pos.x - w, 0.4, o.pos.z), v3(o.pos.x + w, 0.4, o.pos.z), v3(o.pos.x + w + 40, 0.4, o.pos.z + o.len), v3(o.pos.x - w + 40, 0.4, o.pos.z + o.len)], hazed(rgb('#8f877a'), haze, d));
+      box(ctx, P, scene, v3(o.pos.x + 40, 0, o.pos.z + o.len), 4, 4, 9, '#d8463a', d);
+    } else if (o.kind === 'boat') {
+      const c = o.pos, L2 = o.len / 2, ch = Math.cos(o.heading), sh = Math.sin(o.heading);
+      const at = (a, b, y = 0.4) => v3(c.x + a * ch - b * sh, y, c.z + a * sh + b * ch);
+      fillPoly(ctx, P, [at(-L2, -2.2), at(L2 * 0.6, -2.2), at(L2, 0), at(L2 * 0.6, 2.2), at(-L2, 2.2)], hazed(rgb(o.color), haze, d));
+      box(ctx, P, scene, at(-L2 * 0.3, 0, 0), o.len * 0.3, 2.6, 2.2, '#f4efe4', d);
+    } else if (o.kind === 'lighthouse') {
+      for (let k = 0; k < 6; k++) box(ctx, P, scene, v3(o.pos.x, k * 6, o.pos.z), 8 - k * 0.6, 8 - k * 0.6, 6, k % 2 ? '#c8372d' : '#f4f1e8', d);
+      box(ctx, P, scene, v3(o.pos.x, 36, o.pos.z), 5, 5, 3, '#2a2f33', d);
+      const lamp = P.project(v3(o.pos.x, 38, o.pos.z));
+      if (lamp) {
+        const r = Math.max(6, (14 * P.focal) / lamp.z);
+        const g = ctx.createRadialGradient(lamp.x, lamp.y, 0, lamp.x, lamp.y, r);
+        g.addColorStop(0, 'rgba(255,240,190,0.95)'); g.addColorStop(1, 'rgba(255,240,190,0)');
+        ctx.fillStyle = g; ctx.fillRect(lamp.x - r, lamp.y - r, r * 2, r * 2);
+      }
     } else if (o.kind === 'tent') {
       const c = o.pos, w = o.w / 2, dd = o.d / 2;
       const col = rgb(o.color);
@@ -591,49 +779,137 @@ export function drawIdealTrace(ctx, P, figure, progress) {
   }
 }
 
-/** The smoke ribbon: a soft shaded underlayer, then the bright core, fading with age. */
-export function drawSmoke(ctx, P, segments, scene) {
-  const warm = mix([248, 248, 246], rgb('#ffd8b0'), 0.25 * scene.light.warm);
-  const shadowC = mix(rgb(scene.light.sky[1]), [120, 120, 130], 0.5);
+/** The ribbon-cut masts: two poles across the line with a striped ribbon, or its cut ends. */
+export function drawRibbon(ctx, P, figure, cut, scene) {
+  const rb = figure.ribbon;
+  const haze = rgb(scene.light.haze);
+  const poleH = rb.v + 10;
+  const sides = [-(rb.wHalf + 4), rb.wHalf + 4];
+  const d = Math.hypot(P.cam.pos.x - rb.u, P.cam.pos.z - SHOW_AXIS_Z);
+  for (const w of sides) {
+    const c = fromShow({ u: rb.u, v: 0, w });
+    const base = P.project(c), top = P.project(v3(c.x, poleH, c.z));
+    if (!base || !top) continue;
+    ctx.strokeStyle = css(hazed(rgb('#f4efe4'), haze, d));
+    ctx.lineWidth = Math.max(2, (0.6 * P.focal) / base.z);
+    ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+    ctx.fillStyle = '#c8372d';
+    const r = Math.max(2.5, (1 * P.focal) / top.z);
+    ctx.beginPath(); ctx.arc(top.x, top.y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  // The ribbon: red and white bands, fluttering; two hanging ends once it is cut.
+  const at = (w, k) => P.project(fromShow({ u: rb.u + Math.sin(k * 9 + w * 0.2) * 0.8, v: rb.v + 1.5 * Math.sin(w * 0.25) - (cut ? Math.abs(w - (w > 0 ? sides[1] : sides[0])) * 0.55 : 0), w }));
+  const spans = cut ? [[sides[0], sides[0] * 0.45], [sides[1] * 0.45, sides[1]]] : [[sides[0], sides[1]]];
+  for (const [w0, w1] of spans) {
+    const n = 16;
+    for (let i = 0; i < n; i++) {
+      const a = at(w0 + ((w1 - w0) * i) / n, i), b = at(w0 + ((w1 - w0) * (i + 1)) / n, i + 1);
+      if (!a || !b) continue;
+      ctx.strokeStyle = i % 2 ? '#f6f1e6' : '#d23a2c';
+      ctx.lineWidth = Math.max(3, (1.6 * P.focal) / a.z);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+  }
+}
+
+let smokeLayer = null;
+
+/**
+ * The smoke ribbon: each strand drawn as a continuous band whose width tapers from a narrow
+ * tip at the nozzle and widens with age, whose alpha fades with age, with a soft blurred
+ * body, a sunlit core and a shaded underside. Clipped away from the HUD panels in `clip`.
+ */
+export function drawSmoke(ctx, P, strands, scene, clip = []) {
+  const L = scene.light;
+  const night = Boolean(L.night);
+  const body = night ? [255, 238, 214] : mix([246, 244, 240], rgb('#ffe2c0'), 0.25 * L.warm);
+  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [150, 146, 150], 0.55);
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
+    smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+  }
+  const sc = smokeLayer.getContext('2d');
+  sc.clearRect(0, 0, W, H);
+  const bands = [];
+  for (const strand of strands) {
+    const pts = [];
+    for (const q of strand) {
+      const p = P.project(q.pos);
+      if (!p) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
+      const near = smoothstep(4, 26, p.z); // smoke the camera flies through would fill the screen
+      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 70);
+      if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
+      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near });
+    }
+    if (pts.length > 1) bands.push(pts);
+  }
+  // Offsets either side of each band point, from the screen-space direction of the band.
+  const sides = (pts, k, dy = 0) => pts.map((p, i) => {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+    let nx = -(b.y - a.y), ny = b.x - a.x;
+    const l = Math.hypot(nx, ny) || 1;
+    nx /= l; ny /= l;
+    return { l: { x: p.x + nx * p.hw * k, y: p.y + ny * p.hw * k + dy * p.hw }, r: { x: p.x - nx * p.hw * k, y: p.y - ny * p.hw * k + dy * p.hw }, a: p.a };
+  });
+  const paint = (g, pts, k, color, alpha, dy = 0) => {
+    const s = sides(pts, k, dy);
+    for (let i = 0; i < s.length - 1; i++) {
+      const A = s[i], B = s[i + 1];
+      const al = ((A.a + B.a) / 2) * alpha;
+      if (al < 0.01) continue;
+      g.fillStyle = css(color, al);
+      g.beginPath();
+      g.moveTo(A.l.x, A.l.y); g.lineTo(B.l.x, B.l.y); g.lineTo(B.r.x, B.r.y); g.lineTo(A.r.x, A.r.y);
+      g.closePath();
+      g.fill();
+    }
+  };
+  // Body into the offscreen layer, then composited blurred: soft edges, no seams.
+  for (const b of bands) paint(sc, b, 1.25, under, 0.32, 0.22);
+  for (const b of bands) paint(sc, b, 1.0, body, 0.7);
   ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const proj = [];
-  for (const s of segments) {
-    const a = P.project(s.a), b = P.project(s.b);
-    if (!a || !b) continue;
-    const z = (a.z + b.z) / 2;
-    const w = (s.width * P.focal) / z;
-    if (w < 0.4) continue;
-    // Smoke the camera is flying through would fill the screen: thin it out up close.
-    const near = smoothstep(3, 22, z);
-    if (near <= 0.02) continue;
-    proj.push({ a, b, w: Math.min(w, 150), alpha: s.alpha * near });
+  if (clip.length) {
+    ctx.beginPath();
+    ctx.rect(0, 0, W, H);
+    for (const r of clip) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h); ctx.lineTo(r.x + r.w, r.y); ctx.closePath(); }
+    ctx.clip('evenodd');
   }
-  for (const s of proj) {
-    ctx.strokeStyle = css(shadowC, 0.22 * s.alpha);
-    ctx.lineWidth = s.w * 1.5;
-    ctx.beginPath(); ctx.moveTo(s.a.x, s.a.y + s.w * 0.12); ctx.lineTo(s.b.x, s.b.y + s.w * 0.12); ctx.stroke();
-  }
-  for (const s of proj) {
-    ctx.strokeStyle = css(warm, 0.78 * s.alpha);
-    ctx.lineWidth = s.w;
-    ctx.beginPath(); ctx.moveTo(s.a.x, s.a.y); ctx.lineTo(s.b.x, s.b.y); ctx.stroke();
-  }
-  for (const s of proj) {
-    if (s.w < 3) continue;
-    ctx.strokeStyle = css([255, 255, 255], 0.5 * s.alpha);
-    ctx.lineWidth = s.w * 0.35;
-    ctx.beginPath(); ctx.moveTo(s.a.x, s.a.y - s.w * 0.18); ctx.lineTo(s.b.x, s.b.y - s.w * 0.18); ctx.stroke();
+  ctx.filter = 'blur(2.5px)';
+  ctx.drawImage(smokeLayer, 0, 0);
+  ctx.filter = 'none';
+  // The sunlit core along the upper side of the band.
+  for (const b of bands) paint(ctx, b, 0.42, [255, 255, 255], night ? 0.5 : 0.42, -0.25);
+  if (night) {
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of bands) paint(ctx, b, 0.9, [255, 170, 90], 0.12);
   }
   ctx.restore();
 }
 
-/** Everything behind the aircraft: sky, skyline, ground, airfield, scenery. */
+/** Night: runway edge lights, crowd lanterns, town windows and harbour lights, with glow. */
+function drawNightGround(ctx, P, scene) {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const l of scene.lights) {
+    const p = P.project(v3(l.x, l.y, l.z));
+    if (!p) continue;
+    const r = clamp((l.r * P.focal) / p.z, 1.5, 22);
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r * 2.4);
+    g.addColorStop(0, `rgba(${l.c},0.95)`);
+    g.addColorStop(0.3, `rgba(${l.c},0.35)`);
+    g.addColorStop(1, `rgba(${l.c},0)`);
+    ctx.fillStyle = g;
+    ctx.fillRect(p.x - r * 2.4, p.y - r * 2.4, r * 4.8, r * 4.8);
+  }
+  ctx.restore();
+}
+
+/** Everything behind the aircraft: sky, skyline, ground, airfield, scenery, night lights. */
 export function drawWorld(ctx, P, scene, W, H) {
   const hz = drawSky(ctx, P, scene, W, H);
   drawClouds(ctx, P, scene);
   drawSkyline(ctx, P, scene);
-  drawGround(ctx, P, scene, hz, W, H);
+  drawGround(ctx, P, scene, hz);
   drawObjects(ctx, P, scene);
+  if (scene.light.night) drawNightGround(ctx, P, scene);
 }
