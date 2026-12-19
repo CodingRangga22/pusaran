@@ -9,8 +9,10 @@
 
 import { autopilotInput } from './autopilot.js';
 import { fromShow } from './display-box.js';
-import { add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
-import { updateCamera } from './camera.js';
+import { MS_TO_KT, add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
+import { addProblem } from './ui-fit.js';
+import { projector, updateCamera } from './camera.js';
+import { tailPoint } from './render-aircraft.js';
 import { AIRFRAMES } from './aircraft.js';
 import { MEDALS, REFITS, createCareer, refitsFor } from './career.js';
 import { FIGURES } from './figure-trace.js';
@@ -24,7 +26,10 @@ const DT = 1 / 60;
  * autopilot's own clean flying). The judges score what was flown, so a sloppier hand
  * earns real marks in the 8s instead of the autopilot's 10s.
  */
-function humanHand(run, input, slop) {
+function humanHand(run, input, slop, smokeOn = null) {
+  // A pilot may put smoke on between figures (the S key) for the crowd: it costs oil and
+  // scores nothing.
+  if (smokeOn?.(run)) input = { ...input, smoke: true };
   if (!slop || run.phase !== 'figure' && run.phase !== 'transit') return input;
   const t = run.t, c = input.controls;
   const w = (a, b, ph) => Math.sin(t * a + ph) * 0.6 + Math.sin(t * b + ph * 1.7) * 0.4;
@@ -39,12 +44,34 @@ function humanHand(run, input, slop) {
 }
 
 /** Fly the current show with the autopilot until `until(run)` or the show ends. */
-function advance(state, until, settleCamera = true, slop = 0) {
+/**
+ * A pilot's own turnaround: from the end of figure `fig - 1`, a level turn of radius
+ * `radius` metres to side `side` (+1 left, -1 right), instead of the autopilot's run-out and
+ * teardrop, so the figure just flown comes round into view ahead.
+ */
+function wideTurn(fig, radius, side) {
+  let c = null, y0 = 0, dir = 1;
+  return (run, ahead) => {
+    if (run.phase !== 'transit' || run.figIndex !== fig) return null;
+    const f = run.flight;
+    if (!c) {
+      const u = normalize(v3(f.fwd.x, 0, f.fwd.z));
+      const n = cross(v3(0, 1, 0), u);
+      c = addScaled(f.pos, n, side * radius);
+      y0 = f.pos.y;
+      dir = -side;
+    }
+    const a = Math.atan2(f.pos.z - c.z, f.pos.x - c.x) + dir * (ahead / radius);
+    return v3(c.x + Math.cos(a) * radius, y0, c.z + Math.sin(a) * radius);
+  };
+}
+
+function advance(state, until, settleCamera = true, slop = 0, smokeOn = null, steer = null) {
   const run = state.run;
-  const mem = {};
+  const mem = { steer };
   let guard = 0;
   while (!run.done && !until(run) && guard++ < 200000) {
-    stepRun(run, humanHand(run, autopilotInput(run, mem), slop), DT);
+    stepRun(run, humanHand(run, autopilotInput(run, mem), slop, smokeOn), DT);
     if (settleCamera) updateCamera(state.cam, run.flight, DT, run.t);
   }
   return run;
@@ -101,8 +128,25 @@ export function prepareShot(name, seed, k) {
     state.cam.orbit = { yaw: num('yaw', 0.6), pitch: num('pitch', 0.2), dist: num('dist', 40) };
     state.cam.initialised = false;
     updateCamera(state.cam, run.flight, DT, run.t);
-    // ox/oy (metres, across and up the view) slide the aim so the aircraft sits off centre.
-    if (q.has('ox') || q.has('oy')) aim(state.cam, run.flight.pos, run.flight.pos);
+    // ox/oy (metres, across and up the view) slide the aim so the aircraft sits off centre;
+    // lk turns the view part way toward the figure just flown, so its smoke is in frame.
+    const prev = run.results[run.results.length - 1];
+    const curve = (prev?.ideal ?? []).map(fromShow);
+    const c = curve.length ? scale(curve.reduce((a, p) => add(a, p), v3()), 1 / curve.length) : run.flight.pos;
+    if (q.has('ox') || q.has('oy') || q.has('lk')) aim(state.cam, run.flight.pos, lerpVec(run.flight.pos, c, num('lk', 0)));
+    if (q.has('fov')) state.cam.fov = num('fov', 62);
+    // sx/sy: turn the view so the aircraft lands on that screen pixel (1280 x 800 frame).
+    if (q.has('sx')) {
+      const cam = state.cam;
+      const F = 400 / Math.tan(((cam.fov ?? 62) * Math.PI) / 360);
+      const d = normalize(sub(run.flight.pos, cam.pos));
+      const xc = (num('sx', 640) - 640) / F, yc = (400 - num('sy', 400)) / F;
+      const yaw = Math.atan2(d.x, d.z) - Math.atan(xc);
+      const pitch = Math.asin(d.y) - Math.atan(yc / Math.hypot(1, xc));
+      cam.fwd = v3(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+      cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
+      cam.up = cross(cam.fwd, cam.right);
+    }
   }
 
   function aim(cam, target, at) {
@@ -150,6 +194,7 @@ export function prepareShot(name, seed, k) {
     if (q.has('hidecard')) run.lastResultAt = -99;
     orbitIfAsked(run);
     k.renderFlying(run, state.scene, state.cam);
+    assertGateSpeed(run);
     return;
   }
 
@@ -160,9 +205,19 @@ export function prepareShot(name, seed, k) {
   k.startShow(showIndex, Math.min(2, num('len', 1)), seed);
   const gd = num('gd', 0);
   if (q.has('back')) { state.cam.chaseBack = num('back', 18); state.cam.chaseUp = num('up', 5); }
-  const run = gd > 0
-    ? advance(state, (r) => r.phase === 'transit' && r.figIndex === fig && distanceToGate(r) < gd)
-    : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length, true, num('slop', 0));
+  // `after=S`: S seconds into the turnaround before figure `fig` (the figure before it just
+  // finished); `relight=R` puts smoke back on for the last R seconds of it.
+  let since = null;
+  const relight = (r) => q.has('relight') && r.phase === 'transit' && r.figIndex === fig && since !== null && r.t - since >= num('after', 0) - num('relight', 0);
+  const run = q.has('after')
+    ? advance(state, (r) => {
+      if (r.phase !== 'transit' || r.figIndex !== fig) return false;
+      since ??= r.t;
+      return r.t - since >= num('after', 0);
+    }, true, num('slop', 0), relight, q.has('turn') ? wideTurn(fig, num('turn', 380), num('tside', 1)) : null)
+    : gd > 0
+      ? advance(state, (r) => r.phase === 'transit' && r.figIndex === fig && distanceToGate(r) < gd)
+      : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length, true, num('slop', 0));
   orbitIfAsked(run);
   frameIfAsked(run);
   // Keep the previous figure's real result banner on screen for the cover.
@@ -172,12 +227,34 @@ export function prepareShot(name, seed, k) {
     window.__prev = { marks: prev.marks, final: prev.final };
     run.lastResultAt = -99;
   }
-  // The cover's counter strip, counted from the game's own data: a smoke trace is one
-  // scored figure in one show's standard programme.
-  const traces = ALL_SHOWS.reduce((a, s) => a + s.figures.length, 0);
-  run.strip = `${ALL_SHOWS.length} SHOWS · ${VENUES.length} VENUES · ${Object.keys(FIGURES).length} FIGURES · ${traces} SMOKE TRACES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${ALL_SHOWS.length * MEDALS.length} MEDALS`;
+  // The cover's counter strip, counted from the game's own data. "Every show proven
+  // flyable": tools/autopilot-check.mjs flies all 24 shows at all 3 lengths and
+  // tools/keyboard-check.mjs flies all 24 with keys only, before every commit.
+  run.strip = `${ALL_SHOWS.length} SHOWS · ${VENUES.length} VENUES · ${Object.keys(FIGURES).length} FIGURES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${ALL_SHOWS.length * MEDALS.length} MEDALS · EVERY SHOW PROVEN FLYABLE`;
+  run.ruleBand = true;
+  // nosmoke=1 renders the same frame without the ribbon, for the smoke-pixel check.
+  run.noSmoke = q.has('nosmoke');
   k.renderFlying(run, state.scene, state.cam);
+  assertGateSpeed(run);
+  // The tail's screen position, for the smoke-pixel check (tools/smoke-check.py).
+  if (window.__prev) {
+    const t = projector(state.cam).project(tailPoint(run.flight, run.plane).pos);
+    if (t) window.__prev.tail = [Math.round(t.x), Math.round(t.y)];
+  }
   void PROGRAMME_LENGTHS;
+}
+
+/**
+ * A shot that shows a gate's speed window must show an aircraft that agrees with it: the
+ * airspeed inside the window, and no full throttle while still below it.
+ */
+function assertGateSpeed(run) {
+  if (!run.figure || run.phase !== 'transit') return;
+  const [lo, hi] = run.figure.gate.speedWin;
+  const v = run.flight.airspeed, thr = run.flight.throttle;
+  const kt = (x) => Math.round(x * MS_TO_KT);
+  if (v < lo || v > hi) addProblem({ text: `${kt(v)} KT`, box: `gate ${kt(lo)}-${kt(hi)} KT`, why: 'airspeed outside the gate window shown', over: 0 });
+  if (thr > 0.97 && v < lo + 5 / MS_TO_KT) addProblem({ text: `THR ${Math.round(thr * 100)}%`, box: `gate ${kt(lo)}-${kt(hi)} KT`, why: 'full throttle while slow for the gate', over: 0 });
 }
 
 /** Vertical extent of a trace in its own plane, in metres. */

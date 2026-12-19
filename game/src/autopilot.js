@@ -57,7 +57,8 @@ export function autopilotInput(run, memory = {}) {
   const gs = length(f.vel);
   const vHat = normalize(f.vel);
   const ahead = clamp(gs * 0.62, 20, 60);
-  const target = lookahead(g, ahead);
+  // memory.steer, when given, picks the point to fly at instead (a pilot's own line in transit).
+  const target = memory.steer?.(run, ahead) ?? lookahead(g, ahead);
   const d = normalize(sub(target, f.pos));
   const landing = run.phase === 'approach' || run.phase === 'rollout';
   if (landing) return { controls: patternControls(run, g), smoke: false, choice: null };

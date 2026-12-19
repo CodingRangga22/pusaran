@@ -157,6 +157,13 @@ function meshFor(plane) {
  * Draw the aircraft. `f` = flight state (pos, fwd, up, right, throttle); `plane` = airframe
  * with shape and paint; `scene` for light. `engineOff` stops the prop.
  */
+/** World position of the end of the drawn tail, where the smoke ribbon starts. */
+export function tailPoint(f, plane, S = DRAW_SCALE) {
+  const L = plane.shape?.length ?? 1;
+  // The last fuselage station: z -3.3 L, centre 0.22 up (STATIONS above).
+  return { pos: add(add(f.pos, scale(f.fwd, -3.3 * L * S)), scale(f.up, 0.22 * S)), fwd: f.fwd };
+}
+
 export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, sizeScale = DRAW_SCALE) {
   const mesh = meshFor(plane);
   const paint = plane.paint;

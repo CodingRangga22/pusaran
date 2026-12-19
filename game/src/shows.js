@@ -57,7 +57,7 @@ export const VENUES = [
     name: 'PULAU KENARI',
     place: 'Island strip · turquoise lagoon · fishing village',
     volcano: 'GUNUNG API KENARI',
-    terrain: { coast: [760, 50, 400, 30, 150], volcanoAz: 294, hills: 0.55, forest: 0.2, palms: 2, town: { x: -900, size: 0.9, harbour: true } },
+    terrain: { coast: [760, 50, 400, 30, 150], volcanoAz: 338, hills: 0.55, forest: 0.2, palms: 2, town: { x: -900, size: 0.9, harbour: true } },
     // The vivid venue: saturated lagoon, green island, little haze.
     palette: { sea: '#14b4b6', land: '#3f9a2a', beach: '#f6e2ae', haze: '#e9e2cc', mix: 0.9, clear: 0.7 },
     wind: { fromDeg: 110, kt: 10 },

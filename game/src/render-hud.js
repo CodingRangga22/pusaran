@@ -13,6 +13,7 @@ import { crabAngle } from './wind.js';
 import { DEG, M_TO_FT, MS_TO_KT, clamp, headingOf, length } from './vector-math.js';
 import { fitText, registerBanner, registerBox } from './ui-fit.js';
 import { rivalGap } from './rival.js';
+import { disciplineGrade } from './discipline.js';
 
 export const PANEL_H = 136;
 const GOLD = '#ffc23d';
@@ -147,7 +148,7 @@ function altTape(ctx, x, y, w, h, ft, gateAlt) {
   text(ctx, 'ALT FT', x + w / 2, y - 12, 16, GOLD, 'center');
 }
 
-function headingRibbon(ctx, cx, y, w, hdg) {
+function headingRibbon(ctx, cx, y, w, hdg, inset = false) {
   const x0 = cx - w / 2;
   ctx.fillStyle = 'rgba(8,12,18,0.55)';
   ctx.fillRect(x0, y, w, 40);
@@ -164,9 +165,45 @@ function headingRibbon(ctx, cx, y, w, hdg) {
   ctx.restore();
   ctx.fillStyle = '#0b1117';
   ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
-  ctx.fillRect(cx - 38, y + 38, 76, 34);
-  ctx.strokeRect(cx - 38, y + 38, 76, 34);
-  text(ctx, String(Math.round(hdg) % 360).padStart(3, '0') + '°', cx, y + 56, 26, '#fff', 'center');
+  // Under the ribbon, or set into it when the rule band takes the row below.
+  const ry = inset ? y + 3 : y + 38;
+  ctx.fillRect(cx - 38, ry, 76, 34);
+  ctx.strokeRect(cx - 38, ry, 76, 34);
+  text(ctx, String(Math.round(hdg) % 360).padStart(3, '0') + '°', cx, ry + 18, 26, '#fff', 'center');
+}
+
+/** The game's rule, full width under the heading ribbon, in two lines of plain words. */
+export const RULE_LINES = ['FLY THE FIGURE · THE SMOKE YOU LEAVE IS THE ONLY SCORE', 'THE JUDGES MARK THE SHAPE, NOT YOU'];
+function ruleBand(ctx, W, y, h) {
+  ctx.fillStyle = 'rgba(26,18,12,0.92)';
+  ctx.fillRect(0, y, W, h);
+  ctx.fillStyle = GOLD;
+  ctx.fillRect(0, y, W, 2); ctx.fillRect(0, y + h - 2, W, 2);
+  registerBox('rule band', 0, y, W, h);
+  text(ctx, RULE_LINES[0], W / 2, y + h * 0.3, 29, GOLD, 'center');
+  text(ctx, RULE_LINES[1], W / 2, y + h * 0.72, 27, '#fff', 'center');
+}
+
+/**
+ * Where every HUD block sits. With `run.ruleBand` the heading ribbon tucks up, the rule band
+ * takes the row under it, both columns move down and the box map gives up 30 px.
+ */
+function hudLayout(run, W, H) {
+  const band = Boolean(run.ruleBand);
+  const top = band ? 108 : 0;
+  const colW = 268, rx = W - colW - 12;
+  const oh = 30 + run.figureIds.length * 26 + 34;
+  const rh = 96 + PARTS.length * 22 - 4;
+  const mapH = band ? 100 : 130;
+  const ry = 108 + top + oh + 8;
+  const dy = ry + (run.rival ? RIVAL_H + 8 : 0);
+  const res = 96 + top;
+  return {
+    band, top, colW, rx, oh, rh, mapH,
+    ribbonY: band ? 4 : 8, bandY: 48, bandH: 62,
+    showY: 12 + top, objY: 108 + top, rivalY: ry, discY: dy, radioY: Math.max(dy + DISC_H + 8, H - PANEL_H - 100),
+    judgesY: 12 + top, resY: res, mapY: res + rh + 8, windY: res + rh + 16 + mapH, nextY: res + rh + 90 + mapH,
+  };
 }
 
 // ---------------------------------------------------------------- columns
@@ -336,7 +373,8 @@ function calloutBanner(run, W) {
   const age = run.t - c.t;
   const alpha = clamp(Math.min(age * 6, (c.life - age) * 2), 0, 1);
   if (alpha <= 0) return null;
-  return { c, alpha, x: W / 2 - 330, y: 128 - 34, w: 660, h: c.sub ? 92 : 68 };
+  if (run.ruleBand) return { c, alpha, x: W / 2 - 230, y: 116, w: 460, h: c.sub ? 80 : 56, ty: 142, size: 40, sub: 18 };
+  return { c, alpha, x: W / 2 - 330, y: 128 - 34, w: 660, h: c.sub ? 92 : 68, ty: 128, size: 48, sub: 20 };
 }
 
 function callouts(ctx, run, W) {
@@ -346,17 +384,15 @@ function callouts(ctx, run, W) {
   ctx.save();
   ctx.globalAlpha = alpha;
   const color = c.tone === 'red' ? '#ff5a48' : c.tone === 'amber' ? '#ffb13b' : GOLD;
-  const y = 128;
-  const g = ctx.createLinearGradient(W / 2 - 330, 0, W / 2 + 330, 0);
-  g.addColorStop(0, 'rgba(10,8,4,0)');
-  g.addColorStop(0.2, 'rgba(10,8,4,0.6)');
-  g.addColorStop(0.8, 'rgba(10,8,4,0.6)');
-  g.addColorStop(1, 'rgba(10,8,4,0)');
-  ctx.fillStyle = g;
+  const y = ban.ty;
+  // A solid plate with a gold rule, not a translucent smear over the sky.
+  ctx.fillStyle = 'rgba(26,18,12,0.9)';
   ctx.fillRect(ban.x, ban.y, ban.w, ban.h);
+  ctx.strokeStyle = color; ctx.lineWidth = 2;
+  ctx.strokeRect(ban.x + 1, ban.y + 1, ban.w - 2, ban.h - 2);
   registerBanner('callout banner', ban.x, ban.y, ban.w, ban.h);
-  outlined(ctx, c.text, W / 2, y, 48, color);
-  if (c.sub) outlined(ctx, c.sub, W / 2, y + 40, 20, '#fff');
+  outlined(ctx, c.text, W / 2, y, ban.size, color);
+  if (c.sub) outlined(ctx, c.sub, W / 2, y + ban.size * 0.83, ban.sub, '#fff');
   ctx.restore();
 }
 
@@ -391,18 +427,35 @@ function decisionBox(ctx, run, W, H) {
 }
 
 export const RIVAL_H = 64;
-const ENGINE_H = 44;
+const DISC_H = 62;
 const NEXT_H = 66;
 
-/** Throttle, flaps, trim and engine state, in the left column. */
-function engineBox(ctx, run, x, y, w) {
+/**
+ * THROTTLE & TURN DISCIPLINE: the live percentage for the figure being flown (the last
+ * figure's between figures), its grade and pay multiplier; throttle setting under it.
+ */
+function disciplineBox(ctx, run, x, y, w) {
   const f = run.flight;
-  panelBox(ctx, x, y, w, ENGINE_H, null, 'engine');
+  panelBox(ctx, x, y, w, DISC_H, null, 'discipline');
+  const live = run.phase === 'figure' && run.disc;
+  const last = [...run.results].reverse().find((r) => r.discipline)?.discipline;
+  const pct = live ? run.disc.pct : last?.pct;
+  text(ctx, 'THROTTLE & TURN DISCIPLINE', x + 10, y + 12, 11, GOLD, 'left', 'bold');
+  if (pct != null) {
+    const g = disciplineGrade(pct);
+    const col = g.grade === 'A' ? '#6fd38a' : g.grade === 'B' ? '#bfe6ff' : g.grade === 'C' ? '#ffc23d' : '#ff8a7a';
+    text(ctx, `${pct}%`, x + 10, y + 33, 22, '#fff', 'left', 'bold');
+    ctx.fillStyle = col; ctx.fillRect(x + 78, y + 22, 24, 22);
+    text(ctx, g.grade, x + 90, y + 33, 16, '#111', 'center', 'bold');
+    text(ctx, `PAY ×${g.mult.toFixed(1)}`, x + 112, y + 33, 15, col, 'left', 'bold');
+    text(ctx, live ? 'LIVE' : 'LAST FIGURE', x + w - 10, y + 33, 11, '#9fb0ba', 'right');
+  } else {
+    text(ctx, 'HOLD POWER AND BANK STEADY', x + 10, y + 33, 13, '#b8c4cc');
+  }
   const status = [run.engineCut ? 'ENGINE OFF' : '', f.flaps > 0 ? 'FLAPS' : '', run.trimOn && !run.engineCut ? 'TRIM' : ''].filter(Boolean).join(' · ');
-  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, x + 10, y + 15, 15, '#fff');
-  bar(ctx, x + 10, y + 28, 110, 8, f.throttle, '#ffc23d');
-  text(ctx, status || 'ENGINE', x + w - 10, y + 15, 13, status ? '#bfe6ff' : '#8fa2ad', 'right');
-  text(ctx, `${Math.round(hudReadings(run).rpm / 10) * 10} RPM`, x + w - 10, y + 32, 12, '#b8c4cc', 'right');
+  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, x + 10, y + 53, 12, '#fff');
+  bar(ctx, x + 70, y + 49, 90, 7, f.throttle, '#ffc23d');
+  text(ctx, status || `${Math.round(hudReadings(run).rpm / 10) * 10} RPM`, x + w - 10, y + 53, 12, status ? '#bfe6ff' : '#b8c4cc', 'right');
 }
 
 /** The next gate to fly and the hard deck, in the right column. */
@@ -596,20 +649,21 @@ export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, ban
 
 /** The HUD's panels as rectangles (the same layout drawHud uses), for clipping the smoke. */
 export function hudPanels(run, W, H) {
-  const colW = 268, rx = W - colW - 12;
-  const oh = 30 + run.figureIds.length * 26 + 34;
-  const rh = 96 + PARTS.length * 22 - 4;
+  const L = hudLayout(run, W, H);
+  const { colW, rx, oh, rh, mapH } = L;
   const rects = [
-    { x: 12, y: 12, w: colW, h: 88 }, { x: 12, y: 108, w: colW, h: oh },
-    { x: rx, y: 12, w: colW, h: 76 }, { x: rx, y: 96, w: colW, h: rh }, { x: rx, y: 96 + rh + 8, w: colW, h: 130 }, { x: rx, y: 96 + rh + 146, w: colW, h: 66 },
-    { x: W / 2 - 210, y: 8, w: 420, h: 40 }, { x: W / 2 - 38, y: 46, w: 76, h: 34 },
+    { x: 12, y: L.showY, w: colW, h: 88 }, { x: 12, y: L.objY, w: colW, h: oh },
+    { x: rx, y: L.judgesY, w: colW, h: 76 }, { x: rx, y: L.resY, w: colW, h: rh }, { x: rx, y: L.mapY, w: colW, h: mapH }, { x: rx, y: L.windY, w: colW, h: 66 },
+    { x: W / 2 - 210, y: L.ribbonY, w: 420, h: 40 }, { x: W / 2 - 38, y: L.band ? L.ribbonY + 3 : 46, w: 76, h: 34 },
     { x: 312, y: 186, w: 98, h: 326 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
     { x: 0, y: H - PANEL_H, w: W, h: PANEL_H },
   ];
-  const ey = 108 + oh + 8 + (run.rival ? RIVAL_H + 8 : 0);
-  if (run.rival) rects.push({ x: 12, y: 108 + oh + 8, w: colW, h: RIVAL_H });
-  rects.push({ x: 12, y: ey, w: colW, h: ENGINE_H }, { x: rx, y: 96 + rh + 220, w: colW, h: NEXT_H });
-  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(ey + ENGINE_H + 8, H - PANEL_H - 100), w: colW, h: 70 });
+  if (L.band) rects.push({ x: 0, y: L.bandY, w: W, h: L.bandH });
+  const ban = calloutBanner(run, W);
+  if (ban) rects.push({ x: ban.x, y: ban.y, w: ban.w, h: ban.h });
+  if (run.rival) rects.push({ x: 12, y: L.rivalY, w: colW, h: RIVAL_H });
+  rects.push({ x: 12, y: L.discY, w: colW, h: DISC_H }, { x: rx, y: L.nextY, w: colW, h: NEXT_H });
+  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: L.radioY, w: colW, h: 70 });
   return rects;
 }
 
@@ -626,7 +680,7 @@ export function drawHud(ctx, run, W, H, view) {
   // A ghost point hidden under the decision box gets no leader.
   const under = run.decision && view.ghostAt && Math.abs(view.ghostAt.x - W / 2) < 244 && view.ghostAt.y > H - PANEL_H - 168;
   if (view.ghostAt && run.rival && !under) {
-    const ly = 108 + (30 + run.figureIds.length * 26 + 34) + 8 + 53;
+    const ly = hudLayout(run, W, H).rivalY + 53;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(10,24,52,0.6)'; ctx.lineWidth = 4;
@@ -640,9 +694,13 @@ export function drawHud(ctx, run, W, H, view) {
   for (const p of view.pins) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
-    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, [...(view.rings ?? []), ...(view.plane ? [view.plane] : [])]);
+    const keep = [...(view.rings ?? []), ...(view.plane ? [view.plane] : [])];
+    if (run.ruleBand) keep.push({ x: 0, y: 0, w: W, h: 112 });
+    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, keep);
   }
-  headingRibbon(ctx, W / 2, 8, 420, r.heading);
+  const L = hudLayout(run, W, H);
+  headingRibbon(ctx, W / 2, L.ribbonY, 420, r.heading, L.band);
+  if (L.band) ruleBand(ctx, W, L.bandY, L.bandH);
   speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
   altTape(ctx, W - 396, 210, 84, 300, r.ft, gate?.altWin);
   // Smoke status under the altitude tape (throttle and flaps live in the left column).
@@ -662,19 +720,17 @@ export function drawHud(ctx, run, W, H, view) {
     text(ctx, phase, W / 2, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
   }
 
-  const colW = 268;
-  showCard(ctx, run, 12, 12, colW);
-  const oh = objectives(ctx, run, 12, 108, colW);
-  rivalBox(ctx, run, 12, 108 + oh + 8, colW);
-  const ey = 108 + oh + 8 + (run.rival ? RIVAL_H + 8 : 0);
-  engineBox(ctx, run, 12, ey, colW);
-  radioBox(ctx, run, 12, Math.max(ey + ENGINE_H + 8, H - PANEL_H - 100), colW);
-  const rx = W - colW - 12;
-  judgesRow(ctx, run, rx, 12, colW);
-  const rh = resources(ctx, run, rx, 96, colW);
-  boxMap(ctx, run, rx, 96 + rh + 8, colW, 130);
-  windBlock(ctx, run, rx, 96 + rh + 146, colW);
-  nextGateBox(ctx, run, rx, 96 + rh + 220, colW, view.next);
+  const { colW, rx } = L;
+  showCard(ctx, run, 12, L.showY, colW);
+  objectives(ctx, run, 12, L.objY, colW);
+  rivalBox(ctx, run, 12, L.rivalY, colW);
+  disciplineBox(ctx, run, 12, L.discY, colW);
+  radioBox(ctx, run, 12, L.radioY, colW);
+  judgesRow(ctx, run, rx, L.judgesY, colW);
+  resources(ctx, run, rx, L.resY, colW);
+  boxMap(ctx, run, rx, L.mapY, colW, L.mapH);
+  windBlock(ctx, run, rx, L.windY, colW);
+  nextGateBox(ctx, run, rx, L.nextY, colW, view.next);
   verdictCard(ctx, run, W);
   callouts(ctx, run, W);
   const dbox = decisionBox(ctx, run, W, H);

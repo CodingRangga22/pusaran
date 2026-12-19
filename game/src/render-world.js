@@ -17,7 +17,7 @@ const hazed = (c, haze, dist, scale) => hazedRaw(c, haze, dist * HAZE_K, scale);
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
-const SMOKE_DRAW_WIDTH = 2.8; // the ribbon is drawn at the same larger-than-life scale as the aircraft
+const SMOKE_DRAW_WIDTH = 1.8; // the ribbon is drawn at the same larger-than-life scale as the aircraft
 
 /** Static scenery for a show, built once from its seed, its venue's terrain and its light. */
 export function createScene(show, seed) {
@@ -180,10 +180,13 @@ function drawSky(ctx, P, scene, W, H) {
     ctx.fillRect(0, 0, W, H);
     return null;
   }
-  const g = ctx.createLinearGradient(hz.mid.x - hz.nx * 900, hz.mid.y - hz.ny * 900, hz.mid.x, hz.mid.y);
+  // Clear air keeps the sky blue nearly to the horizon; the warm band is a thin rim.
+  const c = L.clear ?? 0;
+  const span = 900 - 380 * c;
+  const g = ctx.createLinearGradient(hz.mid.x - hz.nx * span, hz.mid.y - hz.ny * span, hz.mid.x, hz.mid.y);
   g.addColorStop(0, css(zen));
-  g.addColorStop(0.55, css(midC));
-  g.addColorStop(0.92, css(hor));
+  g.addColorStop(0.55 + 0.2 * c, css(mix(midC, zen, 0.35 * c)));
+  g.addColorStop(0.92 + 0.05 * c, css(hor));
   g.addColorStop(1, css(mix(hor, rgb(L.haze), 0.5)));
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, W, H);
@@ -272,7 +275,11 @@ function volcanoEl(a, az) {
 function skylineLayers(T) {
   const H = T.hills ?? 1;
   const layers = [
+    // Farthest: a pale range of headlands, nearly lost in the haze.
+    { tone: 0.78, fade: 0.88, el: (a) => H * (1.1 + 0.6 * Math.sin(a * 0.05 + 2.2) + 0.4 * Math.sin(a * 0.17 + 0.4) + 0.25 * Math.abs(Math.sin(a * 0.6))) },
     { tone: 0.62, fade: 0.75, el: (a) => H * (0.7 + 0.5 * Math.sin(a * 0.07) + 0.35 * Math.sin(a * 0.19 + 1) + 0.2 * Math.sin(a * 0.43)) },
+    // Nearer headlands: steep-ended spurs that step out of the haze.
+    { tone: 0.5, fade: 0.42, el: (a) => { const k = Math.sin(a * 0.045 + 0.8); return k > 0.35 ? H * (0.25 + 1.3 * (k - 0.35) + 0.15 * Math.sin(a * 0.7)) : -1; } },
     { tone: 0.7, fade: 0.55, el: (a) => (inArc(a, 120, 280) ? H * (1.7 + 0.9 * Math.sin(a * 0.11) + 0.6 * Math.sin(a * 0.31 + 2) + 0.3 * Math.sin(a * 0.9)) : -1) },
   ];
   if (T.volcanoAz != null) layers.push({ tone: 0.66, fade: 0.38, volcano: T.volcanoAz, el: (a) => volcanoEl(a, T.volcanoAz) });
@@ -297,7 +304,12 @@ function drawSkyline(ctx, P, scene) {
     if (top.length < 2) continue;
     const fade = layer.fade * (1 - 0.7 * (L.clear ?? 0));
     const col = layer.volcano != null && L.clear ? mix(rgb('#5b5046'), hazeC, fade) : mix(shade(base, layer.tone * 1.25), hazeC, fade);
-    ctx.fillStyle = css(col);
+    // Each range fades into the haze toward its foot, so the layers read one behind another.
+    const yTop = Math.min(...top.map((p) => p.y)), yFoot = Math.max(...bottom.map((p) => p.y));
+    const gr = ctx.createLinearGradient(0, yTop, 0, yFoot);
+    gr.addColorStop(0, css(col));
+    gr.addColorStop(1, css(mix(col, hazeC, layer.volcano != null ? 0.35 : 0.6)));
+    ctx.fillStyle = yFoot > yTop + 1 ? gr : css(col);
     ctx.beginPath();
     ctx.moveTo(top[0].x, top[0].y);
     for (const p of top) ctx.lineTo(p.x, p.y);
@@ -322,6 +334,18 @@ function drawVolcanoDetail(ctx, P, scene, col, VAZ) {
     ctx.moveTo(peak.x, peak.y);
     ctx.lineTo(foot.x, foot.y);
     ctx.lineTo(footIn.x, footIn.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // The flank away from the sun in shade.
+  const shadeFoot = at(VAZ - sunSide * 15, 0.3);
+  const shadeIn = at(VAZ - sunSide * 2, 0.3);
+  if (peak && shadeFoot && shadeIn) {
+    ctx.fillStyle = css(mix(col, rgb(L.night ? '#0c0c14' : '#2e2622'), 0.38));
+    ctx.beginPath();
+    ctx.moveTo(peak.x, peak.y);
+    ctx.lineTo(shadeFoot.x, shadeFoot.y);
+    ctx.lineTo(shadeIn.x, shadeIn.y);
     ctx.closePath();
     ctx.fill();
   }
@@ -480,6 +504,24 @@ function drawForests(ctx, P, scene) {
     if (d > 4200) continue;
     const lightC = hazed(mix(shade(leaf, 1.3), rgb('#d9c27a'), 0.25 * L.warm), haze, d);
     const darkC = hazed(shade(leaf, 0.62), haze, d);
+    // The forest edge: a rim of crowns along the outline, shaded below and lit on top.
+    if (d < 3200) {
+      for (let i = 0; i < f.pts.length; i++) {
+        const A = f.pts[i], B = f.pts[(i + 1) % f.pts.length];
+        const n = Math.max(1, Math.floor(Math.hypot(B.x - A.x, B.z - A.z) / 13));
+        for (let j = 0; j < n; j++) {
+          const t = (j + 0.5) / n, h = Math.sin((i * 7 + j) * 12.9898) * 0.5 + 0.5;
+          const p = P.project(v3(A.x + (B.x - A.x) * t, 3 + 3 * h, A.z + (B.z - A.z) * t));
+          if (!p) continue;
+          const r = ((6 + 4 * h) * P.focal) / p.z;
+          if (r < 0.8) continue;
+          ctx.fillStyle = css(darkC);
+          ctx.beginPath(); ctx.ellipse(p.x, p.y + r * 0.3, r, r * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = css(h > 0.5 ? lightC : mix(lightC, darkC, 0.4));
+          ctx.beginPath(); ctx.ellipse(p.x - r * 0.15, p.y - r * 0.12, r * 0.7, r * 0.48, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    }
     for (const k of f.crowns) {
       const p = P.project(v3(k.x, 2, k.z));
       if (!p) continue;
@@ -563,9 +605,47 @@ function drawAirfield(ctx, P, scene) {
   fillPoly(ctx, P, [v3(-3, 0.06, tC.z), v3(3, 0.06, tC.z), v3(3, 0.06, tC.z + 60), v3(-3, 0.06, tC.z + 60)], axisC);
   fillPoly(ctx, P, [v3(-560, 0.04, CROWD_LINE_Z - 1), v3(560, 0.04, CROWD_LINE_Z - 1), v3(560, 0.04, CROWD_LINE_Z + 1), v3(-560, 0.04, CROWD_LINE_Z + 1)], hazed(rgb('#e0d9c4'), haze, 700));
   fillPoly(ctx, P, [v3(-560, 0.03, CROWD_LINE_Z - 45), v3(560, 0.03, CROWD_LINE_Z - 45), v3(560, 0.03, CROWD_LINE_Z - 1), v3(-560, 0.03, CROWD_LINE_Z - 1)], hazed(rgb('#8f8f63'), haze, 700));
+  // The crowd line along the show axis: a red and white barrier with the crowd packed behind
+  // it in bright blocks of colour, readable from the air.
+  const crowd = ['#d8473a', '#f1c24b', '#3b6fb6', '#f4f1e8', '#2f9a6a', '#e07b39'];
+  for (let row = 0; row < 3; row++) {
+    for (let x = -540; x < 540; x += 12) {
+      const k = Math.abs(Math.round(x / 12) * 7 + row * 3) % crowd.length;
+      const z0 = CROWD_LINE_Z - 4 - row * 9;
+      fillPoly(ctx, P, [v3(x, 0.05, z0 - 7), v3(x + 11, 0.05, z0 - 7), v3(x + 11, 0.05, z0), v3(x, 0.05, z0)], hazed(rgb(crowd[k]), haze, 700), 0.85);
+    }
+  }
+  for (let x = -560; x < 560; x += 10) {
+    const red = Math.round(x / 10) % 2 === 0;
+    fillPoly(ctx, P, [v3(x, 0, CROWD_LINE_Z - 1.5), v3(x + 10, 0, CROWD_LINE_Z - 1.5), v3(x + 10, 2.2, CROWD_LINE_Z - 1.5), v3(x, 2.2, CROWD_LINE_Z - 1.5)], hazed(rgb(red ? '#d8302a' : '#f6f2ea'), haze, 700));
+  }
 }
 
 // ---------------------------------------------------------------- objects
+
+/**
+ * A soft shadow on the ground or water: the footprint (half sizes hx, hz, turned by `rot`)
+ * swept away from the sun by an object of height h.
+ */
+function groundShadow(ctx, P, scene, c, hx, hz, h, rot, dist) {
+  if (dist > 3500 || scene.light.night) return;
+  const s = scene.sunDir, k = Math.min(2.2, 1 / Math.max(0.25, s.y)) * h;
+  const ox = -s.x * k, oz = -s.z * k;
+  const cr = Math.cos(rot), sr = Math.sin(rot);
+  const foot = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => [c.x + a * cr - b * sr, c.z + a * sr + b * cr]);
+  // The hull of the footprint and its swept copy, as one polygon: the corners ordered by angle.
+  const all = [...foot, ...foot.map(([x, z]) => [x + ox, z + oz])];
+  const mx = all.reduce((a, p) => a + p[0], 0) / 8, mz = all.reduce((a, p) => a + p[1], 0) / 8;
+  const hull = [];
+  for (const p of all.sort((p, q) => Math.atan2(p[1] - mz, p[0] - mx) - Math.atan2(q[1] - mz, q[0] - mx))) {
+    while (hull.length >= 2) {
+      const [a, b] = [hull[hull.length - 2], hull[hull.length - 1]];
+      if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) <= 0) hull.pop(); else break;
+    }
+    hull.push(p);
+  }
+  fillPoly(ctx, P, hull.map(([x, z]) => v3(x, 0.08, z)), [24, 30, 22], 0.32);
+}
 
 function box(ctx, P, scene, c, w, d, h, color, dist, roof, roofColor = '#7f8a8f') {
   const haze = rgb(scene.light.haze);
@@ -666,6 +746,7 @@ function drawObjects(ctx, P, scene) {
       fillPoly(ctx, P, glass, hazed(rgb('#5d8fae'), haze, d));
       box(ctx, P, scene, v3(o.pos.x, 25, o.pos.z), 13, 13, 1.2, '#e9e4d8', d);
     } else if (o.kind === 'house') {
+      groundShadow(ctx, P, scene, o.pos, o.w / 2, o.d / 2, o.h + Math.min(o.w, o.d) * 0.35, 0, d);
       box(ctx, P, scene, o.pos, o.w, o.d, o.h, o.color, d, Math.min(o.w, o.d) * 0.35, o.roof);
     } else if (o.kind === 'mosque') {
       box(ctx, P, scene, o.pos, 26, 26, 12, '#efe6d4', d);
@@ -686,6 +767,7 @@ function drawObjects(ctx, P, scene) {
     } else if (o.kind === 'boat') {
       const c = o.pos, L2 = o.len / 2, ch = Math.cos(o.heading), sh = Math.sin(o.heading);
       const at = (a, b, y = 0.4) => v3(c.x + a * ch - b * sh, y, c.z + a * sh + b * ch);
+      groundShadow(ctx, P, scene, c, L2, 2.4, 3.2, o.heading, d);
       fillPoly(ctx, P, [at(-L2, -2.2), at(L2 * 0.6, -2.2), at(L2, 0), at(L2 * 0.6, 2.2), at(-L2, 2.2)], hazed(rgb(o.color), haze, d));
       box(ctx, P, scene, at(-L2 * 0.3, 0, 0), o.len * 0.3, 2.6, 2.2, '#f4efe4', d);
     } else if (o.kind === 'lighthouse') {
@@ -748,9 +830,12 @@ function drawPeople(ctx, P, scene) {
 export function drawGate(ctx, P, gate, label, active) {
   const c = fromShow(gate);
   const pts = [];
+  // The gate to fly never shrinks below a readable mark on screen, however far off it is.
+  const c0 = P.project(c);
+  const R = active && c0 ? Math.max(gate.radius, (30 * c0.z) / P.focal) : gate.radius;
   for (let i = 0; i <= 48; i++) {
     const a = (i / 48) * Math.PI * 2;
-    const p = P.project(v3(c.x, c.y + Math.cos(a) * gate.radius, c.z + Math.sin(a) * gate.radius));
+    const p = P.project(v3(c.x, c.y + Math.cos(a) * R, c.z + Math.sin(a) * R));
     pts.push(p);
   }
   const ctr = P.project(c);
@@ -770,7 +855,7 @@ export function drawGate(ctx, P, gate, label, active) {
     ctx.stroke();
   }
   ctx.restore();
-  const top = P.project(v3(c.x, c.y + gate.radius + 6, c.z));
+  const top = P.project(v3(c.x, c.y + R + 6, c.z));
   // The ring's screen box, glow included, so labels can keep clear of its stroke.
   const seen = pts.filter(Boolean);
   const xs = seen.map((p) => p.x), ys = seen.map((p) => p.y);
@@ -897,13 +982,24 @@ let smokeLayer = null;
  * tip at the nozzle and widens with age, whose alpha fades with age, with a soft blurred
  * body, a sunlit core and a shaded underside. Clipped away from the HUD panels in `clip`.
  */
-export function drawSmoke(ctx, P, strands, scene, clip = []) {
+export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null) {
   const L = scene.light;
   const night = Boolean(L.night);
   // Warm white, opaque at the nozzle: the brightest thing in the sky. The underside is a warm
   // cream, never grey, so the ribbon keeps an edge against a pale sky without dirtying it.
-  const body = night ? [255, 238, 214] : mix([255, 252, 246], rgb('#fff0d8'), 0.3 * L.warm);
-  const under = night ? [150, 130, 170] : [222, 190, 150];
+  // Warm white body; only the core at the tail is pure white, so the brightest smoke is there.
+  const body = night ? [255, 238, 214] : mix([250, 243, 230], rgb('#fbe9cf'), 0.3 * L.warm);
+  const under = night ? [150, 130, 170] : [246, 228, 204];
+  // While smoke is on, the freshest strand ends exactly at the drawn tail: points the sim laid
+  // ahead of it are dropped and the tail itself is the ribbon's first point.
+  if (tail && strands.length) {
+    const s = strands[strands.length - 1];
+    const last = s[s.length - 1];
+    if (last && last.age < 0.6) {
+      while (s.length > 1 && (s[s.length - 1].pos.x - tail.pos.x) * tail.fwd.x + (s[s.length - 1].pos.y - tail.pos.y) * tail.fwd.y + (s[s.length - 1].pos.z - tail.pos.z) * tail.fwd.z > -0.5) s.pop();
+      s.push({ pos: tail.pos, width: s[s.length - 1].width, alpha: 1, age: 0 });
+    }
+  }
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -917,22 +1013,19 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
       const p = P.project(q.pos);
       if (!p) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
       const near = smoothstep(4, 18, p.z); // smoke the camera flies through would fill the screen
-      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 42);
+      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 26);
       if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      // Opaque at the nozzle, gone after twenty seconds: only the figure being flown reads.
-      const fade = clamp(1 - q.age / 20, 0, 1) ** 1.3;
-      pts.push({ x: p.x, y: p.y, hw, a: fade * near, age: q.age });
+      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near, age: q.age, w: q.width });
     }
     if (pts.length > 1) bands.push(pts);
   }
-  // Widest just behind the tail: going back from the newest smoke, the band never grows on
-  // screen, so a trail that passes the camera thins with age instead of flaring like a jet.
+  // Widest at the tail: no part of a band is drawn wider than its newest end, so a trail
+  // that passes the camera never flares like a jet, while a figure far off keeps its width.
+  // Where a strand thins away at its old end, the band thins with it on screen too, even
+  // when that end is nearer the camera than the tail.
   for (const b of bands) {
-    let cap = Infinity;
-    for (let i = b.length - 1; i >= 0; i--) {
-      if (b[i].age > 0.12) cap = Math.min(cap, b[i].hw);
-      b[i].hw = Math.min(b[i].hw, cap);
-    }
+    const head = b[b.length - 1];
+    for (const p of b) p.hw = Math.min(p.hw, head.hw * Math.min(1, p.w / head.w));
   }
   // Offsets either side of each band point, from the screen-space direction of the band.
   const sides = (pts, k, dy = 0) => pts.map((p, i) => {
@@ -956,7 +1049,7 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     }
   };
   // Body into the offscreen layer, then composited blurred: soft edges, no seams.
-  for (const b of bands) paint(sc, b, 1.2, under, 0.5, 0.22);
+  for (const b of bands) paint(sc, b, 1.15, under, 0.35, 0.2);
   for (const b of bands) paint(sc, b, 1.0, body, 1);
   ctx.save();
   if (clip.length) {
@@ -968,8 +1061,17 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
   ctx.filter = 'blur(2.5px)';
   ctx.drawImage(smokeLayer, 0, 0);
   ctx.filter = 'none';
-  // The sunlit core along the upper side of the band.
-  for (const b of bands) paint(ctx, b, 0.5, [255, 255, 255], night ? 0.5 : 0.7, -0.2);
+  // The sunlit core: pure white and opaque at the tail, gone within a few seconds, so the
+  // brightest smoke is always right behind the aircraft.
+  for (const b of bands) {
+    if (b[b.length - 1].age > 0.3) continue; // only the strand still leaving the tail
+    let run = 0;
+    const core = b.map((p, i) => p).reverse().map((p, i, r) => {
+      if (i) run += Math.hypot(p.x - r[i - 1].x, p.y - r[i - 1].y);
+      return { ...p, a: p.a * clamp(1 - run / 34, 0, 1) };
+    }).reverse();
+    paint(ctx, core, 0.5, [255, 255, 255], night ? 0.6 : 1, -0.1);
+  }
   if (night) {
     ctx.globalCompositeOperation = 'lighter';
     for (const b of bands) paint(ctx, b, 0.9, [255, 170, 90], 0.12);

@@ -7,6 +7,7 @@ import { makeRng } from './random.js';
 import { clamp } from './vector-math.js';
 
 const WEIGHTS = { shape: 0.38, size: 0.12, centre: 0.15, axis: 0.15, cover: 0.2 };
+const JUDGE_CURVE = 2; // quality squared: judges deduct steeply, as on a real panel
 export const JUDGE_NAMES = ['ARI', 'MAYA', 'TOMO', 'IRA', 'SENA'];
 
 function nearest(points, p) {
@@ -96,7 +97,7 @@ export function scoreFigure(figure, record, gatePass, seed) {
   const parts = { shape: shapeQ, size: sizeQ, centre: centreQ, axis: axisQ, cover: coverQ };
   let base = 0;
   // Judges deduct steeply: a term at 0.95 is already half a mark down, as on a real panel.
-  for (const [k, q] of Object.entries(parts)) base += WEIGHTS[k] * q * q * 10;
+  for (const [k, q] of Object.entries(parts)) base += WEIGHTS[k] * q ** JUDGE_CURVE * 10;
   const lossText = {
     shape: `trace off shape (${Math.round(chamfer)} m avg)`,
     size: `flown ${Math.round(ratio * 100)}% of ideal size`,
@@ -105,7 +106,7 @@ export function scoreFigure(figure, record, gatePass, seed) {
     cover: smoked.length < 6 ? 'no smoke: judges saw nothing' : `smoke covered ${Math.round(coverQ * 100)}%`,
   };
   for (const [k, q] of Object.entries(parts)) {
-    const pts = WEIGHTS[k] * (1 - q * q) * 10;
+    const pts = WEIGHTS[k] * (1 - q ** JUDGE_CURVE) * 10;
     if (pts >= 0.2) losses.push({ what: k.toUpperCase(), pts, detail: lossText[k] });
   }
 

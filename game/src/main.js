@@ -9,7 +9,7 @@ import { bankShow, buyRefit, choosePlane, createCareer, fittedRefits, isUnlocked
 import { RUNWAY } from './display-box.js';
 import { FIGURES, placeFigure } from './figure-trace.js';
 import { createInput, keyDown, keyUp, mouseDown, mouseMove, mouseUp, readControls, takeActions, wheel } from './input.js';
-import { drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights } from './render-aircraft.js';
+import { drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights, tailPoint } from './render-aircraft.js';
 import { PANEL_H, drawHud, hudPanels, setFigureTable } from './render-hud.js';
 import { drawCareerBoard, drawDebrief } from './render-screens.js';
 import { createScene, drawGate, drawGhostTrace, drawIdealTrace, drawRibbon, drawSmoke, drawWorld } from './render-world.js';
@@ -227,7 +227,7 @@ export function renderFlying(run, scene, cam) {
   if (run.figure?.ribbon) drawRibbon(ctx, P, run.figure, run.ribbonCut, scene);
   const lead = leadPosition(run);
   if (lead) drawLeadAircraft(ctx, P, lead, scene, run.t);
-  drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H));
+  if (!run.noSmoke) drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H), run.smokeOn && cam.mode !== 'cockpit' ? tailPoint(run.flight, run.plane) : null);
   const plane = cam.mode !== 'cockpit' ? drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut) : null;
   if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
   if (cam.mode === 'cockpit') drawCockpitFrame();

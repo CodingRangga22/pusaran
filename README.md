@@ -62,6 +62,9 @@ venue, show, length, aircraft or refit on the board, the decision buttons and th
 7. Every venue has a home display pilot whose best run is already on the board: the HUD
    shows the live gap ("LEADING ARUM BY 46 PTS") and their best line through each figure
    is drawn as a dashed blue ghost, labelled from the rival panel.
+8. Throttle & turn discipline: through every figure the HUD shows a live percentage for how
+   steadily power and bank were held (throttle travel beyond a calm rate, and sharp changes in
+   roll rate, both cost). Its grade sets the figure's pay: A x1.2, B x1.1, C x1.0, D x0.9.
 
 ## Checks
 
@@ -71,6 +74,7 @@ node tools/autopilot-check.mjs   # every show at every length flown and scored w
 node tools/keyboard-check.mjs    # every show flown through the keyboard input layer alone
 node tools/take-screenshots.mjs  # the four screenshots, rendered by the game's own code (Chrome)
 python tools/finish-screenshots.py m1
+python tools/smoke-check.py with.png nosmoke.png X Y   # cover: brightest smoke within 40 px of the tail
 MAKEFUN_OUTPUT_DIR=out node main.ts   # the hand-in: game/, screenshots/, dossier.json
 ```
 
@@ -78,7 +82,7 @@ MAKEFUN_OUTPUT_DIR=out node main.ts   # the hand-in: game/, screenshots/, dossie
 
 `game/src/` holds one file per job: `flight-model.js`, `wind.js`, `figure-trace.js`,
 `figure-score.js`, `smoke-trail.js`, `fuel-smoke.js`, `damage.js`, `landing.js`,
-`display-box.js`, `terrain.js`, `aircraft.js`, `shows.js`, `career.js`, `rival.js`, `show-run.js`,
+`display-box.js`, `terrain.js`, `aircraft.js`, `shows.js`, `career.js`, `rival.js`, `discipline.js`, `show-run.js`,
 `repositioning.js`, `autopilot.js`, the renderers (`render-world.js`, `render-aircraft.js`,
 `render-hud.js`, `panel.js`, `render-screens.js`, `ui-fit.js` for the text-overflow assert),
 `camera.js`, `input.js`, `audio.js` and `main.js`.

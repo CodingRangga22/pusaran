@@ -14,7 +14,8 @@ import { hashSeed } from './random.js';
 import { rivalRun } from './rival.js';
 import { runInPath, turnaroundPath } from './repositioning.js';
 import { programmeFigures } from './shows.js';
-import { createFigureRecord, createSmoke, ageSmoke, laySmoke, recordSample } from './smoke-trail.js';
+import { SMOKE_NOZZLE, createFigureRecord, createSmoke, ageSmoke, laySmoke, recordSample } from './smoke-trail.js';
+import { createDiscipline, disciplineGrade, stepDiscipline } from './discipline.js';
 import { groundFor } from './terrain.js';
 import { createWind, startGust, windAt, crossComponentKt } from './wind.js';
 import { MS_TO_KT, addScaled, distance, normalize, sub } from './vector-math.js';
@@ -182,6 +183,7 @@ function startFigure(run) {
   run.gatePass = judgeGatePass(run.figure.gate, s, f.airspeed);
   run.phase = 'figure';
   run.record = createFigureRecord();
+  run.disc = createDiscipline();
   run.figureStart = run.t;
   run.progress = 0;
   run.lostTime = 0;
@@ -213,6 +215,12 @@ function finishFigure(run, missed = false) {
     }
   }
   res.dry = run.dryFigure === run.figIndex;
+  // Throttle & turn discipline: its grade multiplies the figure's pay.
+  if (!missed && run.disc) {
+    const pct = run.disc.pct, g = disciplineGrade(pct);
+    res.discipline = { pct, grade: g.grade, mult: g.mult };
+    res.points = Math.round(res.points * g.mult);
+  }
   if (fig.ribbon && !missed && !res.voided) {
     if (run.ribbonCut) { run.ribbonsCut.push(run.figIndex); res.ribbon = 'CUT'; }
     else {
@@ -312,7 +320,7 @@ export function stepRun(run, input, dt) {
   const burn = burnConsumables(run.use, f.throttle, wantSmoke, dt);
   run.smokeOn = burn.smokeOn;
   events.push(...burn.events);
-  laySmoke(run.smoke, addScaled(f.pos, f.fwd, -3.6), run.t, burn.smokeOn);
+  laySmoke(run.smoke, addScaled(f.pos, f.fwd, -SMOKE_NOZZLE * (run.plane.shape?.length ?? 1)), run.t, burn.smokeOn);
   if (run.stepCount % 30 === 0) ageSmoke(run.smoke, run.t);
   events.push(...stepDamage(run.damage, f.gLoad, f.airspeed, run.plane.vne, dt));
 
@@ -346,6 +354,7 @@ export function stepRun(run, input, dt) {
       run.prevRibbonU = du;
     }
     if (run.stepCount % 2 === 0) recordSample(run.record, f.pos, run.smokeOn, f.rollAccum, bankOf(f), run.progress);
+    stepDiscipline(run.disc, f.throttle, f.rollAccum, dt);
     if (s.w < BOX.wMin) run.record.crowdBreach = true;
     const n = run.figure.points.length;
     const maxTime = traceLength(run.figure.points) / 35 + 14;

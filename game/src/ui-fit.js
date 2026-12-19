@@ -30,6 +30,11 @@ export function registerActor(name, box, W, H) {
   if (box.x < 0 || box.y < 0 || box.x + box.w > W || box.y + box.h > H) problems.push({ text: name, box: 'screen', why: 'is cut by the frame edge', over: 0 });
 }
 
+/** A layout or staging check that failed outside the text fitting (shots publish it). */
+export function addProblem(p) {
+  problems.push(p);
+}
+
 /** A HUD panel or tape that has no text box of its own (tapes, heading ribbon, gauge strip). */
 export function registerSolid(name, x, y, w, h) {
   solids.push({ name, x, y, w, h });

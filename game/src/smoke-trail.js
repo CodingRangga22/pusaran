@@ -8,6 +8,10 @@ import { addScaled, clamp, distance } from './vector-math.js';
 const PUFF_SPACING = 3.2; // metres between ribbon points
 const LIFETIME = 75; // seconds before a puff has gone
 const BIRTH_WIDTH = 2.4; // metres
+const FADE = 60; // seconds over which the painted ribbon fades to nothing
+const END_FADE = 2; // seconds of smoke at a strand's oldest end that thin away to nothing
+/** Metres behind the aircraft's centre where the drawn tail ends: smoke leaves from there. */
+export const SMOKE_NOZZLE = 5.9; // 3.3 x the 1.8 drawing scale
 
 export function createSmoke() {
   return { puffs: [], lastPos: null, on: false, broken: true };
@@ -40,8 +44,8 @@ export function ageSmoke(smoke, t) {
 /**
  * The ribbon as continuous strands for drawing: each strand is a list of
  * {pos, width, alpha, age}, oldest first, freshest (at the nozzle) last. It follows the
- * flown path (the wind only nudges it), is widest just behind the tail and tapers and
- * fades as it ages.
+ * flown path (the wind only nudges it), is widest and opaque at the tail and narrows and
+ * fades to nothing as it ages.
  */
 export function ribbonStrands(smoke, t, wind) {
   const strands = [];
@@ -51,11 +55,21 @@ export function ribbonStrands(smoke, t, wind) {
     const age = t - q.born;
     const pos = addScaled(q, wind, age * 0.22);
     pos.y += age * 0.05; // warm smoke lifts a little
-    const plume = 0.7 + 0.3 * clamp(age / 0.12, 0, 1); // swells out of the nozzle, full just behind the tail
-    const taper = 1 - 0.6 * clamp(age / 30, 0, 1) ** 0.7; // then thins with age
-    const width = BIRTH_WIDTH * plume * taper;
-    const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.3;
+    // Dense and opaque at the tail; with age it spreads and thins out, to nothing. On screen
+    // the band still narrows away from the tail (drawSmoke never lets it widen going back).
+    const width = BIRTH_WIDTH * (1 + age / 8);
+    const alpha = clamp(1 - age / FADE, 0, 1) ** 1.2;
     cur.push({ pos, width, alpha, age });
+  }
+  // The oldest end of every strand thins and fades to nothing instead of stopping square.
+  for (const s of strands) {
+    const oldest = s[0]?.age ?? 0;
+    const span = Math.max(0.1, Math.min(END_FADE, 0.75 * (oldest - s[s.length - 1].age)));
+    for (const p of s) {
+      const k = clamp((oldest - p.age) / span, 0, 1);
+      p.width *= 0.3 + 0.7 * k;
+      p.alpha *= k;
+    }
   }
   return strands.filter((s) => s.length >= 2);
 }
