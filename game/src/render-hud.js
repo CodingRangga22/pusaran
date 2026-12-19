@@ -1,0 +1,517 @@
+// The flying HUD: speed tape, altitude tape and heading ribbon with big numbers, the
+// show card and figure objectives, judges' marks, fuel / smoke oil / damage, the box
+// map, wind and crab, the stall margin, event banners, the decision box, the radio,
+// and world-pinned labels. The instrument strip itself is drawn by panel.js.
+
+import { BOX, toShow, RUNWAY } from './display-box.js';
+import { BINGO_FRACTION, fuelFraction, oilFraction, smokeSecondsLeft } from './fuel-smoke.js';
+import { PARTS } from './damage.js';
+import { JUDGE_NAMES } from './figure-score.js';
+import { bankAngle, pitchAngle, stallMargin } from './flight-model.js';
+import { drawPanel } from './panel.js';
+import { crabAngle } from './wind.js';
+import { DEG, M_TO_FT, MS_TO_KT, clamp, headingOf, length } from './vector-math.js';
+
+export const PANEL_H = 120;
+const GOLD = '#ffc23d';
+const INK = 'rgba(9,14,20,0.72)';
+const FONT = 'Arial, sans-serif';
+
+function text(ctx, s, x, y, size, color = '#fff', align = 'left', weight = 'bold') {
+  ctx.font = `${weight} ${size}px ${FONT}`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+
+function outlined(ctx, s, x, y, size, color, align = 'center') {
+  ctx.font = `bold ${size}px ${FONT}`;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.lineWidth = Math.max(3, size * 0.14);
+  ctx.strokeStyle = 'rgba(20,12,4,0.85)';
+  ctx.strokeText(s, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(s, x, y);
+}
+
+function panelBox(ctx, x, y, w, h, title) {
+  ctx.fillStyle = INK;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(255,214,140,0.35)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  if (title) {
+    ctx.fillStyle = 'rgba(255,194,61,0.16)';
+    ctx.fillRect(x, y, w, 22);
+    text(ctx, title, x + 8, y + 11.5, 13, GOLD);
+  }
+}
+
+function bar(ctx, x, y, w, h, frac, color, back = 'rgba(255,255,255,0.12)') {
+  ctx.fillStyle = back;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w * clamp(frac, 0, 1), h);
+}
+
+/** Instrument readings shared by the HUD and the panel. */
+export function hudReadings(run) {
+  const f = run.flight;
+  const kt = f.airspeed * MS_TO_KT;
+  const engine = run.damage.health.engine;
+  return {
+    kt,
+    ft: f.pos.y * M_TO_FT,
+    fpm: f.vel.y * M_TO_FT * 60,
+    heading: headingOf(f.fwd),
+    pitch: pitchAngle(f) / DEG,
+    bank: bankAngle(f) / DEG,
+    g: f.gLoad,
+    peakG: run.damage.peakG,
+    rpm: run.use.fuel > 0 ? 700 + 2000 * f.throttle * engine + Math.min(kt, 200) * 1.5 : 0,
+    fuel: fuelFraction(run.use),
+    oil: oilFraction(run.use),
+    bingo: BINGO_FRACTION,
+    oilTemp: 62 + 38 * f.throttle + 55 * (1 - engine) + Math.max(0, 60 - kt) * 0.12,
+    trim: clamp(f.alpha * 3, -1, 1),
+  };
+}
+
+// ---------------------------------------------------------------- tapes and ribbon
+
+function speedTape(ctx, x, y, w, h, kt, gateWin) {
+  ctx.fillStyle = 'rgba(8,12,18,0.55)';
+  ctx.fillRect(x, y, w, h);
+  const mid = y + h / 2;
+  const pxPer = 3.2;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  if (gateWin) {
+    const a = mid - (gateWin[1] * MS_TO_KT - kt) * pxPer, b = mid - (gateWin[0] * MS_TO_KT - kt) * pxPer;
+    ctx.fillStyle = 'rgba(80,220,120,0.35)';
+    ctx.fillRect(x + w - 12, a, 12, b - a);
+  }
+  ctx.fillStyle = 'rgba(200,55,45,0.5)';
+  ctx.fillRect(x + w - 6, mid - (56 - kt) * pxPer, 6, 400);
+  for (let v = Math.floor((kt - 60) / 10) * 10; v <= kt + 60; v += 5) {
+    const yy = mid - (v - kt) * pxPer;
+    ctx.strokeStyle = '#e9f1f6'; ctx.lineWidth = v % 10 === 0 ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo(x + w - (v % 10 === 0 ? 18 : 10), yy); ctx.lineTo(x + w, yy); ctx.stroke();
+    if (v % 20 === 0 && v >= 0) text(ctx, String(v), x + w - 22, yy, 16, '#e9f1f6', 'right');
+  }
+  ctx.restore();
+  ctx.fillStyle = '#0b1117';
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x - 6, mid - 22); ctx.lineTo(x + w - 4, mid - 22); ctx.lineTo(x + w + 8, mid); ctx.lineTo(x + w - 4, mid + 22); ctx.lineTo(x - 6, mid + 22); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  text(ctx, String(Math.round(kt)), x + w / 2 + 1, mid + 1, 32, '#fff', 'center');
+  ctx.fillStyle = 'rgba(10,12,16,0.72)'; ctx.fillRect(x, y - 24, w, 22);
+  text(ctx, 'KT', x + w / 2, y - 12, 16, GOLD, 'center');
+}
+
+function altTape(ctx, x, y, w, h, ft, gateAlt) {
+  ctx.fillStyle = 'rgba(8,12,18,0.55)';
+  ctx.fillRect(x, y, w, h);
+  const mid = y + h / 2;
+  const pxPer = 0.32;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  const deck = BOX.hardDeck * M_TO_FT;
+  const deckY = mid - (deck - ft) * pxPer;
+  ctx.fillStyle = 'rgba(200,55,45,0.55)';
+  ctx.fillRect(x, deckY, 10, 600);
+  if (gateAlt) {
+    const a = mid - (gateAlt[1] * M_TO_FT - ft) * pxPer, b = mid - (gateAlt[0] * M_TO_FT - ft) * pxPer;
+    ctx.fillStyle = 'rgba(80,220,120,0.35)';
+    ctx.fillRect(x, a, 12, b - a);
+  }
+  for (let v = Math.floor((ft - 600) / 50) * 50; v <= ft + 600; v += 50) {
+    const yy = mid - (v - ft) * pxPer;
+    ctx.strokeStyle = '#e9f1f6'; ctx.lineWidth = v % 100 === 0 ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo(x, yy); ctx.lineTo(x + (v % 100 === 0 ? 18 : 10), yy); ctx.stroke();
+    if (v % 200 === 0 && v >= 0) text(ctx, String(v), x + 22, yy, 16, '#e9f1f6', 'left');
+  }
+  ctx.restore();
+  text(ctx, 'DECK', x - 4, clamp(deckY, y + 10, y + h - 10), 12, '#ff8a7a', 'right');
+  ctx.fillStyle = '#0b1117';
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x + w + 6, mid - 22); ctx.lineTo(x + 4, mid - 22); ctx.lineTo(x - 8, mid); ctx.lineTo(x + 4, mid + 22); ctx.lineTo(x + w + 6, mid + 22); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  text(ctx, String(Math.round(ft)), x + w / 2 + 2, mid + 1, 30, '#fff', 'center');
+  ctx.fillStyle = 'rgba(10,12,16,0.72)'; ctx.fillRect(x, y - 24, w, 22);
+  text(ctx, 'ALT FT', x + w / 2, y - 12, 16, GOLD, 'center');
+}
+
+function headingRibbon(ctx, cx, y, w, hdg) {
+  const x0 = cx - w / 2;
+  ctx.fillStyle = 'rgba(8,12,18,0.55)';
+  ctx.fillRect(x0, y, w, 40);
+  const pxPer = 4;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x0, y, w, 40); ctx.clip();
+  for (let d = Math.floor((hdg - 60) / 5) * 5; d <= hdg + 60; d += 5) {
+    const xx = cx + (d - hdg) * pxPer;
+    const dd = ((d % 360) + 360) % 360;
+    ctx.strokeStyle = '#e9f1f6'; ctx.lineWidth = dd % 10 === 0 ? 2 : 1;
+    ctx.beginPath(); ctx.moveTo(xx, y + 40); ctx.lineTo(xx, y + 40 - (dd % 10 === 0 ? 12 : 6)); ctx.stroke();
+    if (dd % 30 === 0) text(ctx, dd === 0 ? 'N' : dd === 90 ? 'E' : dd === 180 ? 'S' : dd === 270 ? 'W' : String(dd).padStart(3, '0'), xx, y + 15, 15, dd % 90 === 0 ? GOLD : '#e9f1f6', 'center');
+  }
+  ctx.restore();
+  ctx.fillStyle = '#0b1117';
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
+  ctx.fillRect(cx - 38, y + 38, 76, 34);
+  ctx.strokeRect(cx - 38, y + 38, 76, 34);
+  text(ctx, String(Math.round(hdg) % 360).padStart(3, '0') + '°', cx, y + 56, 26, '#fff', 'center');
+}
+
+// ---------------------------------------------------------------- columns
+
+function showCard(ctx, run, x, y, w) {
+  const s = run.show;
+  panelBox(ctx, x, y, w, 88);
+  text(ctx, `SHOW ${s.index + 1} OF ${s.venue.shows.length} · ${s.kind}`, x + 10, y + 17, 17, GOLD);
+  text(ctx, `${run.figureIds.length} FIGURES · ${s.name.toUpperCase()}`, x + 10, y + 40, 14, '#fff');
+  text(ctx, `${s.venue.name} · WIND ${s.wind.kt} KT ${String(s.wind.fromDeg).padStart(3, '0')}°`, x + 10, y + 60, 13, '#cfd9e0');
+  const done = run.results.length;
+  text(ctx, `FIGURE ${Math.min(done + 1, run.figureIds.length)} OF ${run.figureIds.length} · SCORED ${done}/${run.figureIds.length}`, x + 10, y + 78, 13, '#9fe3b0');
+}
+
+function objectives(ctx, run, x, y, w) {
+  const n = run.figureIds.length;
+  const rowH = 26;
+  const h = 30 + n * rowH + 34;
+  panelBox(ctx, x, y, w, h, 'PROGRAMME · FIGURES');
+  run.figureIds.forEach((id, i) => {
+    const yy = y + 36 + i * rowH;
+    const r = run.results[i];
+    const current = i === run.figIndex && !run.done;
+    if (current) { ctx.fillStyle = 'rgba(255,194,61,0.18)'; ctx.fillRect(x + 2, yy - 12, w - 4, rowH - 2); }
+    ctx.strokeStyle = r ? (r.voided || r.missed ? '#ff6b5b' : '#7be08f') : current ? GOLD : 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 9, yy - 8, 16, 16);
+    if (r && !r.voided && !r.missed) { ctx.beginPath(); ctx.moveTo(x + 12, yy); ctx.lineTo(x + 16, yy + 5); ctx.lineTo(x + 23, yy - 6); ctx.stroke(); }
+    if (r && (r.voided || r.missed)) { ctx.beginPath(); ctx.moveTo(x + 12, yy - 5); ctx.lineTo(x + 22, yy + 5); ctx.moveTo(x + 22, yy - 5); ctx.lineTo(x + 12, yy + 5); ctx.stroke(); }
+    const name = (r?.name ?? (current && run.figure ? run.figure.name : nameOf(run, i))).toUpperCase();
+    text(ctx, name, x + 33, yy, 15, current ? '#fff' : r ? '#dfe8ee' : '#aab6bf');
+    if (r) text(ctx, `+${r.points} CR`, x + w - 10, yy, 15, r.points > 0 ? GOLD : '#ff8a7a', 'right');
+    else text(ctx, `K${kOf(run, i)}`, x + w - 10, yy, 14, '#8fa2ad', 'right');
+  });
+  const total = run.results.reduce((a, r) => a + r.points, 0);
+  const good = run.results.filter((r) => !r.voided && !r.missed && r.final >= 5).length;
+  text(ctx, `GOALS ${good}/${n} · ${total} PTS${run.sequenceBonus ? ' · SEQ BONUS ON' : ''}`, x + 10, y + h - 15, 14, '#9fe3b0');
+  return h;
+}
+
+let FIG = null;
+export function setFigureTable(table) { FIG = table; }
+const nameOf = (run, i) => FIG?.[run.figureIds[i]]?.name ?? run.figureIds[i];
+const kOf = (run, i) => FIG?.[run.figureIds[i]]?.k ?? '';
+
+function judgesRow(ctx, run, x, y, w) {
+  panelBox(ctx, x, y, w, 76, 'JUDGES · LAST FIGURE');
+  const last = run.results[run.results.length - 1];
+  const cw = (w - 20) / 6;
+  JUDGE_NAMES.forEach((name, i) => {
+    const xx = x + 10 + i * cw;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillRect(xx, y + 28, cw - 6, 42);
+    text(ctx, name, xx + (cw - 6) / 2, y + 37, 11, '#9fb0ba', 'center');
+    text(ctx, last ? last.marks[i].toFixed(1) : '–', xx + (cw - 6) / 2, y + 57, 19, '#fff', 'center');
+  });
+  const xx = x + 10 + 5 * cw;
+  ctx.fillStyle = 'rgba(255,194,61,0.25)';
+  ctx.fillRect(xx, y + 28, cw - 6, 42);
+  text(ctx, 'SCORE', xx + (cw - 6) / 2, y + 37, 11, GOLD, 'center');
+  text(ctx, last ? last.final.toFixed(1) : '–', xx + (cw - 6) / 2, y + 57, 19, GOLD, 'center');
+}
+
+function resources(ctx, run, x, y, w) {
+  const h = 96 + PARTS.length * 22 - 4;
+  panelBox(ctx, x, y, w, h, 'FUEL · SMOKE OIL · AIRFRAME');
+  const fuel = fuelFraction(run.use), oil = oilFraction(run.use);
+  text(ctx, `FUEL ${Math.round(fuel * 100)}%`, x + 10, y + 36, 15, '#fff');
+  text(ctx, `BINGO ${Math.round(BINGO_FRACTION * 100)}%`, x + w - 10, y + 36, 12, '#ff9c8f', 'right');
+  bar(ctx, x + 10, y + 46, w - 20, 7, fuel, fuel <= BINGO_FRACTION ? '#ff5a48' : '#6fd38a');
+  ctx.fillStyle = '#ff5a48'; ctx.fillRect(x + 10 + (w - 20) * BINGO_FRACTION, y + 43, 2, 13);
+  text(ctx, `SMOKE OIL ${Math.round(oil * 100)}%`, x + 10, y + 64, 15, '#fff');
+  text(ctx, `${Math.round(smokeSecondsLeft(run.use))} S LEFT`, x + w - 10, y + 64, 12, '#bfe6ff', 'right');
+  bar(ctx, x + 10, y + 74, w - 20, 7, oil, oil < 0.25 ? '#ffb13b' : '#9fd8ff');
+  PARTS.forEach((p, i) => {
+    const hv = run.damage.health[p.id];
+    const yy = y + 96 + i * 22;
+    text(ctx, p.label, x + 10, yy, 13, '#dfe8ee');
+    bar(ctx, x + 100, yy - 5, w - 160, 10, hv, hv > 0.75 ? '#6fd38a' : hv > 0.5 ? '#ffc23d' : '#ff5a48');
+    text(ctx, `${Math.round(hv * 100)}%`, x + w - 10, yy, 13, '#fff', 'right');
+  });
+  return h;
+}
+
+function boxMap(ctx, run, x, y, w, h) {
+  panelBox(ctx, x, y, w, h, 'BOX MAP · TOP VIEW');
+  const mx = x + 10, my = y + 28, mw = w - 20, mh = h - 36;
+  const uMin = -1100, uMax = 1100, wMin = -320, wMax = 720;
+  const X = (u) => mx + ((u - uMin) / (uMax - uMin)) * mw;
+  const Y = (wv) => my + mh - ((wv - wMin) / (wMax - wMin)) * mh;
+  ctx.fillStyle = 'rgba(70,110,140,0.55)';
+  ctx.fillRect(mx, my, mw, Y(560) - my);
+  ctx.fillStyle = 'rgba(110,130,80,0.35)';
+  ctx.fillRect(mx, Y(560), mw, my + mh - Y(560));
+  ctx.fillStyle = '#5a5e60';
+  ctx.fillRect(X(-RUNWAY.halfLength), Y(RUNWAY.halfWidth), X(RUNWAY.halfLength) - X(-RUNWAY.halfLength), Math.max(3, Y(-RUNWAY.halfWidth) - Y(RUNWAY.halfWidth)));
+  ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 1.5;
+  ctx.strokeRect(X(BOX.uMin), Y(BOX.wMax), X(BOX.uMax) - X(BOX.uMin), Y(BOX.wMin) - Y(BOX.wMax));
+  ctx.strokeStyle = '#ff5a48'; ctx.setLineDash([5, 3]);
+  ctx.beginPath(); ctx.moveTo(mx, Y(-260)); ctx.lineTo(mx + mw, Y(-260)); ctx.stroke();
+  ctx.setLineDash([]);
+  text(ctx, 'CROWD', mx + 4, Y(-260) + 9, 10, '#ff9c8f');
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.setLineDash([2, 3]);
+  ctx.beginPath(); ctx.moveTo(mx, Y(0)); ctx.lineTo(mx + mw, Y(0)); ctx.stroke();
+  ctx.setLineDash([]);
+  // The smoke painted so far, then the next gate and the aircraft.
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  const puffs = run.smoke.puffs;
+  for (let i = 0; i < puffs.length; i += 4) {
+    const s = toShow(puffs[i]);
+    ctx.fillRect(X(s.u) - 0.8, Y(s.w) - 0.8, 1.6, 1.6);
+  }
+  if (run.figure && run.phase === 'transit') {
+    const g = run.figure.gate;
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(g.u), Y(g.w), 4, 0, Math.PI * 2); ctx.stroke();
+  }
+  const s = toShow(run.flight.pos);
+  const hd = Math.atan2(run.flight.fwd.z, run.flight.fwd.x);
+  const ax = clamp(X(s.u), mx + 4, mx + mw - 4), ay = clamp(Y(s.w), my + 4, my + mh - 4);
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(-hd);
+  ctx.fillStyle = GOLD;
+  ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -5); ctx.lineTo(-3, 0); ctx.lineTo(-6, 5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function windBlock(ctx, run, x, y, w) {
+  panelBox(ctx, x, y, w, 66);
+  const wv = run.windVec;
+  const kt = length(wv) * MS_TO_KT;
+  const from = (headingOf(wv) + 180) % 360;
+  const crab = crabAngle(run.flight.fwd, run.flight.vel);
+  // Arrow showing where the wind blows, in the map's frame (east right, north up).
+  const ax = x + 30, ay = y + 33;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(-Math.atan2(wv.z, wv.x));
+  ctx.strokeStyle = '#bfe6ff'; ctx.fillStyle = '#bfe6ff'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(10, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(15, 0); ctx.lineTo(6, -6); ctx.lineTo(6, 6); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  text(ctx, `WIND ${Math.round(kt)} KT ${String(Math.round(from)).padStart(3, '0')}°`, x + 56, y + 20, 15, '#fff');
+  text(ctx, `CRAB ${crab >= 0 ? 'R' : 'L'} ${Math.abs(crab).toFixed(0)}°`, x + 56, y + 42, 14, '#bfe6ff');
+  const sm = stallMargin(run.flight);
+  text(ctx, 'STALL MARGIN', x + 150, y + 42, 11, '#9fb0ba');
+  bar(ctx, x + 150, y + 51, w - 160, 8, sm, sm > 0.35 ? '#6fd38a' : sm > 0.15 ? '#ffc23d' : '#ff5a48');
+  text(ctx, `G ${run.flight.gLoad.toFixed(1)}`, x + w - 10, y + 20, 15, run.flight.gLoad > 5.2 ? '#ff8a7a' : '#fff', 'right');
+}
+
+// ---------------------------------------------------------------- centre
+
+function callouts(ctx, run, W) {
+  const list = run.callouts;
+  if (!list.length) return;
+  const c = list[list.length - 1];
+  const age = run.t - c.t;
+  const alpha = clamp(Math.min(age * 6, (c.life - age) * 2), 0, 1);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const color = c.tone === 'red' ? '#ff5a48' : c.tone === 'amber' ? '#ffb13b' : GOLD;
+  const y = 128;
+  const g = ctx.createLinearGradient(W / 2 - 330, 0, W / 2 + 330, 0);
+  g.addColorStop(0, 'rgba(10,8,4,0)');
+  g.addColorStop(0.2, 'rgba(10,8,4,0.6)');
+  g.addColorStop(0.8, 'rgba(10,8,4,0.6)');
+  g.addColorStop(1, 'rgba(10,8,4,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(W / 2 - 330, y - 34, 660, c.sub ? 92 : 68);
+  outlined(ctx, c.text, W / 2, y, 48, color);
+  if (c.sub) outlined(ctx, c.sub, W / 2, y + 40, 20, '#fff');
+  ctx.restore();
+}
+
+function decisionBox(ctx, run, W, H) {
+  const d = run.decision;
+  if (!d) return;
+  const w = 476, h = 156, x = W / 2 - w / 2, y = H - PANEL_H - h - 6;
+  ctx.fillStyle = 'rgba(12,10,6,0.86)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = GOLD; ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+  text(ctx, d.title, x + 16, y + 24, 26, '#ff8a5a');
+  text(ctx, `${Math.max(0, Math.ceil(d.deadline - run.t))} S`, x + w - 16, y + 24, 22, '#ff5a48', 'right');
+  text(ctx, d.body, x + 16, y + 50, 14, '#e7ddd0', 'left', 'normal');
+  const buttons = [];
+  d.options.forEach((o, i) => {
+    const bx = x + 12 + i * (w / 2 - 6), by = y + 64, bw = w / 2 - 18, bh = 80;
+    buttons.push({ x: bx, y: by, w: bw, h: bh, key: o.key });
+    ctx.fillStyle = i === 0 ? 'rgba(255,194,61,0.2)' : 'rgba(255,255,255,0.08)';
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = i === 0 ? GOLD : '#9fb0ba'; ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.fillStyle = i === 0 ? GOLD : '#dfe8ee';
+    ctx.fillRect(bx + 8, by + 10, 36, 36);
+    text(ctx, o.key, bx + 26, by + 29, 24, '#111', 'center');
+    text(ctx, o.label, bx + 54, by + 24, 20, '#fff');
+    wrap(ctx, o.note, bx + 10, by + 58, bw - 16, 12, 2);
+  });
+  return { x, y, w, h, buttons };
+}
+
+function radioBox(ctx, run, x, y, w) {
+  const r = run.radio;
+  if (!r || run.t - r.t > 9) return;
+  panelBox(ctx, x, y, w, 70);
+  // Portrait: the air boss in her headset.
+  const px = x + 36, py = y + 35;
+  ctx.fillStyle = '#2d4a5e'; ctx.beginPath(); ctx.arc(px, py, 27, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#c98e64'; ctx.beginPath(); ctx.ellipse(px, py + 3, 13, 16, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#1d1712'; ctx.beginPath(); ctx.ellipse(px, py - 9, 15, 10, 0, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.fillRect(px - 15, py - 9, 5, 18);
+  ctx.strokeStyle = '#e9e4d8'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(px, py - 2, 17, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  ctx.fillStyle = '#e9e4d8'; ctx.fillRect(px - 20, py - 4, 6, 10); ctx.fillRect(px + 14, py - 4, 6, 10);
+  ctx.strokeStyle = '#e9e4d8'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(px - 16, py + 6); ctx.quadraticCurveTo(px - 12, py + 18, px - 3, py + 16); ctx.stroke();
+  text(ctx, r.who, x + 72, y + 17, 13, GOLD);
+  wrap(ctx, `“${r.line}”`, x + 72, y + 38, w - 82, 15, 2);
+}
+
+function wrap(ctx, s, x, y, w, size, maxLines) {
+  ctx.font = `normal ${size}px ${FONT}`;
+  const words = s.split(' ');
+  let line = '', n = 0;
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > w && line) {
+      text(ctx, line, x, y + n * (size + 3), size, '#fff', 'left', 'normal');
+      line = word;
+      n++;
+      if (n >= maxLines) return;
+    } else line = test;
+  }
+  if (line) text(ctx, line, x, y + n * (size + 3), size, '#fff', 'left', 'normal');
+}
+
+/** A small card with the last figure's traces overlaid, for a few seconds after it ends. */
+function verdictCardVisible(run) {
+  const last = run.results[run.results.length - 1];
+  if (!last || run.phase === 'figure' || !last.ideal || last.missed) return false;
+  return run.t - (run.lastResultAt ?? -99) <= 7;
+}
+
+function verdictCard(ctx, run, W) {
+  if (!verdictCardVisible(run)) return;
+  const last = run.results[run.results.length - 1];
+  const w = 300, h = 170, x = W / 2 - w / 2, y = 196;
+  panelBox(ctx, x, y, w, h, `${last.name.toUpperCase()} · YOUR SMOKE VS IDEAL`);
+  drawTraceOverlay(ctx, last, x + 10, y + 28, 170, h - 36);
+  text(ctx, last.final.toFixed(1), x + w - 62, y + 58, 34, GOLD, 'center');
+  text(ctx, last.verdict, x + w - 62, y + 86, 13, '#fff', 'center');
+  last.losses.slice(0, 2).forEach((l, i) => text(ctx, `−${l.pts.toFixed(1)} ${l.what}`, x + 192, y + 116 + i * 20, 12, '#ff9c8f'));
+}
+
+/** Ideal (dotted cyan) and flown smoke (white) in the figure's vertical plane. */
+export function drawTraceOverlay(ctx, res, x, y, w, h) {
+  const pts = [...res.ideal, ...res.flown];
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const p of pts) { u0 = Math.min(u0, p.u); u1 = Math.max(u1, p.u); v0 = Math.min(v0, p.v); v1 = Math.max(v1, p.v); }
+  const s = Math.min(w / Math.max(u1 - u0, 1), h / Math.max(v1 - v0, 1)) * 0.92;
+  const ox = x + w / 2 - ((u0 + u1) / 2) * s, oy = y + h / 2 + ((v0 + v1) / 2) * s;
+  ctx.fillStyle = 'rgba(20,30,40,0.6)';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = 'rgba(255,90,72,0.7)'; ctx.setLineDash([4, 3]); ctx.lineWidth = 1.5;
+  const deckY = oy - BOX.hardDeck * s;
+  if (deckY < y + h) { ctx.beginPath(); ctx.moveTo(x, deckY); ctx.lineTo(x + w, deckY); ctx.stroke(); }
+  ctx.setLineDash([]);
+  ctx.fillStyle = '#8fe8ff';
+  for (let i = 0; i < res.ideal.length; i += 2) {
+    const p = res.ideal[i];
+    ctx.beginPath(); ctx.arc(ox + p.u * s, oy - p.v * s, Math.max(1.4, w / 160), 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(2.5, w / 55);
+  let pen = false;
+  ctx.beginPath();
+  for (const p of res.flown) {
+    if (!p.smoke) { pen = false; continue; }
+    if (!pen) { ctx.moveTo(ox + p.u * s, oy - p.v * s); pen = true; } else ctx.lineTo(ox + p.u * s, oy - p.v * s);
+  }
+  ctx.stroke();
+}
+
+/** World-pinned label with a leader line. */
+export function pinLabel(ctx, at, lines, color = GOLD) {
+  if (!at) return;
+  const x = at.x, y = at.y - 26;
+  ctx.font = `bold 15px ${FONT}`;
+  const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
+  const h = lines.length * 19 + 8;
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(x, y); ctx.stroke();
+  ctx.fillStyle = 'rgba(10,8,4,0.75)';
+  ctx.fillRect(x - w / 2, y - h, w, h);
+  ctx.strokeRect(x - w / 2, y - h, w, h);
+  lines.forEach((l, i) => text(ctx, l, x, y - h + 14 + i * 19, 15, i === 0 ? color : '#fff', 'center'));
+}
+
+/** The whole flying HUD. `view` = {pins: [...]} from the world pass. */
+export function drawHud(ctx, run, W, H, view) {
+  const f = run.flight;
+  const r = hudReadings(run);
+  const gate = run.figure && run.phase === 'transit' ? run.figure.gate : null;
+  const card = verdictCardVisible(run) ? { x0: W / 2 - 160, x1: W / 2 + 160, y0: 186, y1: 376 } : null;
+  for (const p of view.pins) {
+    // A pin label never sits on the verdict card: the card wins for its few seconds.
+    if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
+    pinLabel(ctx, p.at, p.lines, p.color);
+  }
+  headingRibbon(ctx, W / 2, 8, 420, r.heading);
+  speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
+  altTape(ctx, W - 396, 210, 84, 300, r.ft, gate?.altWin);
+  // Throttle, flaps, smoke status under the speed tape.
+  const status = [f.flaps > 0 ? 'FLAPS' : '', run.trimOn ? 'TRIM' : ''].filter(Boolean).join(' · ');
+  ctx.fillStyle = 'rgba(10,12,16,0.72)'; ctx.fillRect(314, 516, 86, status ? 52 : 34);
+  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, 318, 528, 15, '#fff');
+  bar(ctx, 318, 538, 78, 7, f.throttle, '#ffc23d');
+  if (status) text(ctx, status, 318, 558, 14, '#bfe6ff');
+  ctx.fillStyle = run.smokeOn ? 'rgba(255,255,255,0.92)' : 'rgba(0,0,0,0.5)';
+  ctx.fillRect(W - 396, 522, 84, 26);
+  text(ctx, run.smokeOn ? 'SMOKE ON' : 'SMOKE OFF', W - 354, 535, 14, run.smokeOn ? '#111' : '#cfd9e0', 'center');
+  // Phase line under the heading ribbon.
+  const phase = run.phase === 'figure' ? `FLYING · ${run.figure.name.toUpperCase()}` : run.phase === 'transit' ? `TURNAROUND · NEXT GATE ${Math.round(view.gateDist ?? 0)} M` : run.phase === 'approach' ? 'LANDING · RUNWAY ' + (run.landing?.dir > 0 ? '09' : '27') : run.phase.toUpperCase();
+  if (!run.decision) text(ctx, phase, W / 2, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
+
+  const colW = 268;
+  showCard(ctx, run, 12, 12, colW);
+  const oh = objectives(ctx, run, 12, 108, colW);
+  radioBox(ctx, run, 12, Math.max(108 + oh + 10, H - PANEL_H - 100), colW);
+  const rx = W - colW - 12;
+  judgesRow(ctx, run, rx, 12, colW);
+  const rh = resources(ctx, run, rx, 96, colW);
+  boxMap(ctx, run, rx, 96 + rh + 8, colW, 130);
+  windBlock(ctx, run, rx, 96 + rh + 146, colW);
+  verdictCard(ctx, run, W);
+  callouts(ctx, run, W);
+  const dbox = decisionBox(ctx, run, W, H);
+  drawPanel(ctx, 0, H - PANEL_H, W, PANEL_H, r);
+  if (run.paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H - PANEL_H);
+    outlined(ctx, 'PAUSED', W / 2, H / 2 - 40, 64, '#fff');
+    outlined(ctx, 'P RESUME · R RESTART · M MUTE · C CAMERA', W / 2, H / 2 + 10, 20, GOLD);
+  }
+  return { decision: dbox };
+}
+

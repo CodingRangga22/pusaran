@@ -1,0 +1,6 @@
+[
+  { "name": "1-cover.jpg", "query": "?shot=cover&seed=1&show=0&fig=1&at=0.24&back=10&up=3" },
+  { "name": "2-decision.jpg", "query": "?shot=decision&seed=1" },
+  { "name": "3-verdict.jpg", "query": "?shot=verdict&seed=1" },
+  { "name": "4-programme.jpg", "query": "?shot=programme&seed=1" }
+]

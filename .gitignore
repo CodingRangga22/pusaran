@@ -1,0 +1,12 @@
+# Local only: the kit, the brief, setup notes, raw renders, build output and hand-in sheets.
+kit/
+flight-setup/
+PROMPT*.md
+.claude/
+out/
+out-*/
+out-shots/
+node_modules/
+*.tar.gz
+SUBMIT-flight.md
+HANDOVER.md
