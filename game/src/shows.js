@@ -10,7 +10,7 @@ export const VENUES = [
     name: 'TELUK SELASIH',
     place: 'Coastal airfield · harbour town · runway 09/27',
     volcano: 'GUNUNG RARUM',
-    terrain: { coast: [840, 80, 520, 40, 190], bay: { x: -1700, width: 420, depth: 260 }, volcanoAz: 292, hills: 1, forest: 0.45, town: { x: -1650, size: 1.2, harbour: true } },
+    terrain: { coast: [840, 80, 520, 40, 190], bay: { x: 900, width: 700, depth: 240 }, volcanoAz: 38, hills: 1, forest: 0.45, town: { x: 1050, size: 1.2, harbour: true } },
     palette: { sea: '#2d7686', land: '#8b8d4c', beach: '#e8cf9a', haze: '#f0d6b4' },
     wind: { fromDeg: 20, kt: 8 },
     shows: [

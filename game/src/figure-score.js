@@ -137,3 +137,12 @@ export function scoreFigure(figure, record, gatePass, seed) {
   });
   return result;
 }
+
+/**
+ * The judges' marks so far, mid-figure: the trace flown up to guidance index `upTo` against
+ * the ideal up to the same index, with only the elements that lie wholly behind it.
+ */
+export function provisionalScore(figure, record, gatePass, seed, upTo) {
+  const part = { ...figure, points: figure.points.slice(0, upTo + 1), reqs: figure.reqs.filter((r) => r.to <= upTo) };
+  return scoreFigure(part, record, gatePass, seed);
+}

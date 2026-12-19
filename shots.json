@@ -1,7 +1,7 @@
 [
   {
     "name": "1-cover.jpg",
-    "query": "?shot=cover&seed=1&show=4&len=2&fig=2&after=20&turn=380&tside=-1&relight=1.2&cam=orbit&yaw=-1.2&pitch=0.15&dist=46&sx=760&sy=530"
+    "query": "?shot=cover&seed=1&show=1&len=1&fig=0&at=0.45&cam=world&az=235&el=5&dist=24&fov=75.7&sx=640&sy=480"
   },
   {
     "name": "2-decision.jpg",

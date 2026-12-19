@@ -65,6 +65,9 @@ venue, show, length, aircraft or refit on the board, the decision buttons and th
 8. Throttle & turn discipline: through every figure the HUD shows a live percentage for how
    steadily power and bank were held (throttle travel beyond a calm rate, and sharp changes in
    roll rate, both cost). Its grade sets the figure's pay: A x1.2, B x1.1, C x1.0, D x0.9.
+9. The judges mark as you fly: from a fifth of the way through a figure, the judges' row shows
+   their marks for the trace so far against the ideal so far (same judges, same spread as the
+   final marks), then switches back to the last figure's marks once it is flown.
 
 ## Checks
 
@@ -75,6 +78,7 @@ node tools/keyboard-check.mjs    # every show flown through the keyboard input l
 node tools/take-screenshots.mjs  # the four screenshots, rendered by the game's own code (Chrome)
 python tools/finish-screenshots.py m1
 python tools/smoke-check.py with.png nosmoke.png X Y   # cover: brightest smoke within 40 px of the tail
+python tools/brightest-check.py shot.png X Y         # brightest pixel of the whole frame within 40 px of the tail (run by take-screenshots)
 MAKEFUN_OUTPUT_DIR=out node main.ts   # the hand-in: game/, screenshots/, dossier.json
 ```
 

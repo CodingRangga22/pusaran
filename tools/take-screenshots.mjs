@@ -7,7 +7,7 @@
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, readFileSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createReadStream, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
@@ -60,6 +60,14 @@ for (const s of shots) {
   const box = a ? JSON.parse(a[1].replace(/&quot;/g, '"')) : null;
   const pv = stdout.match(/data-prev="([^"]*)"/);
   if (pv) console.log(`   last figure: ${pv[1].replace(/&quot;/g, '"')}`);
+  // A shot that publishes the tail must have its brightest pixel there (tools/brightest-check.py).
+  const prev = pv ? JSON.parse(pv[1].replace(/&quot;/g, '"')) : null;
+  if (prev?.tail && !noPng && !/nosmoke/.test(s.query)) {
+    writeFileSync(png.replace(/\.png$/, '.tail.json'), JSON.stringify(prev.tail));
+    const r = await run('python', [join(root, 'tools', 'brightest-check.py'), png, String(prev.tail[0]), String(prev.tail[1])]).catch((e) => e);
+    for (const line of String(r.stdout ?? '').trim().split('\n')) console.log(`   ${line}`);
+    if (r.code) { if (!problems.length) fitFails++; problems.push({ text: 'brightest pixel', box: 'tail', why: 'not within 40 px of the tail', over: 0 }); }
+  }
   const size = box ? ` · aircraft ${Math.round(box.w)}x${Math.round(box.h)} at ${Math.round(box.x)},${Math.round(box.y)}` : '';
   console.log(`${problems.length ? 'FAIL' : 'PASS'} ${s.name} <- ${s.query}${extra ? ` +${extra}` : ''} · overflow ${problems.length}${size}`);
   for (const p of problems.slice(0, 8)) console.log(`   "${p.text}" in ${p.box}: ${p.why}${p.over ? ` by ${p.over} px` : ''}`);

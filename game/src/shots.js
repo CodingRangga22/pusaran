@@ -9,7 +9,7 @@
 
 import { autopilotInput } from './autopilot.js';
 import { fromShow } from './display-box.js';
-import { MS_TO_KT, add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
+import { DEG, MS_TO_KT, add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
 import { addProblem } from './ui-fit.js';
 import { projector, updateCamera } from './camera.js';
 import { tailPoint } from './render-aircraft.js';
@@ -135,7 +135,11 @@ export function prepareShot(name, seed, k) {
     const c = curve.length ? scale(curve.reduce((a, p) => add(a, p), v3()), 1 / curve.length) : run.flight.pos;
     if (q.has('ox') || q.has('oy') || q.has('lk')) aim(state.cam, run.flight.pos, lerpVec(run.flight.pos, c, num('lk', 0)));
     if (q.has('fov')) state.cam.fov = num('fov', 62);
-    // sx/sy: turn the view so the aircraft lands on that screen pixel (1280 x 800 frame).
+    pinIfAsked(run);
+  }
+
+  // sx/sy: turn the view so the aircraft lands on that screen pixel (1280 x 800 frame).
+  function pinIfAsked(run) {
     if (q.has('sx')) {
       const cam = state.cam;
       const F = 400 / Math.tan(((cam.fov ?? 62) * Math.PI) / 360);
@@ -162,6 +166,46 @@ export function prepareShot(name, seed, k) {
   // A framing camera for the cover: set off the figure's plane (yaw from its normal toward
   // the direction of flight, pitch up, dist), looking part way (lk) from the aircraft to the
   // curve already flown, so the smoke behind the aircraft shows the figure.
+  // cam=trail: stand on the smoke already laid, `back` metres of trail behind the tail, moved
+  // `side` metres off the figure plane (positive toward the crowd) and `up` metres up, and look
+  // along the ribbon at the aircraft, so the curve it painted sweeps in from the frame edge.
+  function trailIfAsked(run) {
+    if (q.get('cam') !== 'trail') return;
+    const f = run.flight;
+    const strand = run.smoke.puffs ?? [];
+    let at = f.pos, walked = 0;
+    for (let i = strand.length - 1; i > 0 && walked < num('back', 60); i--) {
+      const a = strand[i], b = strand[i - 1];
+      walked += Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      at = v3(b.x, b.y, b.z);
+    }
+    const p0 = run.figure.points[0];
+    const across = normalize(sub(fromShow({ ...p0, w: p0.w - 1 }), fromShow(p0)));
+    const cam = state.cam;
+    cam.mode = 'orbit';
+    cam.fov = num('fov', 40);
+    cam.pos = add(addScaled(at, across, num('side', 20)), v3(0, num('up', 0), 0));
+    cam.fwd = normalize(sub(f.pos, cam.pos));
+    cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
+    cam.up = cross(cam.fwd, cam.right);
+    pinIfAsked(run);
+  }
+
+  // cam=world: the camera `dist` metres from the aircraft toward compass bearing `az` (0 north,
+  // 90 east) and `el` degrees up, the aircraft pinned at sx/sy.
+  function worldIfAsked(run) {
+    if (q.get('cam') !== 'world') return;
+    const a = num('az', 240) * DEG, e = num('el', 0) * DEG;
+    const cam = state.cam;
+    cam.mode = 'orbit';
+    cam.fov = num('fov', 60);
+    cam.pos = addScaled(run.flight.pos, v3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), num('dist', 60));
+    cam.fwd = normalize(sub(run.flight.pos, cam.pos));
+    cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
+    cam.up = cross(cam.fwd, cam.right);
+    pinIfAsked(run);
+  }
+
   function frameIfAsked(run) {
     if (q.get('cam') !== 'frame') return;
     const prev = run.results[run.results.length - 1];
@@ -220,6 +264,8 @@ export function prepareShot(name, seed, k) {
       : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length, true, num('slop', 0));
   orbitIfAsked(run);
   frameIfAsked(run);
+  trailIfAsked(run);
+  worldIfAsked(run);
   // Keep the previous figure's real result banner on screen for the cover.
   const prev = run.results[run.results.length - 1];
   if (prev) {
@@ -237,9 +283,11 @@ export function prepareShot(name, seed, k) {
   k.renderFlying(run, state.scene, state.cam);
   assertGateSpeed(run);
   // The tail's screen position, for the smoke-pixel check (tools/smoke-check.py).
-  if (window.__prev) {
+  {
+    window.__prev ??= {};
     const t = projector(state.cam).project(tailPoint(run.flight, run.plane).pos);
     if (t) window.__prev.tail = [Math.round(t.x), Math.round(t.y)];
+    if (run.phase === 'figure' && run.live) Object.assign(window.__prev, { marks: run.live.marks, final: run.live.final });
   }
   void PROGRAMME_LENGTHS;
 }

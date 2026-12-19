@@ -71,7 +71,8 @@ export function ribbonStrands(smoke, t, wind) {
       p.alpha *= k;
     }
   }
-  return strands.filter((s) => s.length >= 2);
+  // A strand of one puff is kept while fresh: drawSmoke joins it to the tail.
+  return strands.filter((s) => s.length >= 2 || s[s.length - 1].age < 0.6);
 }
 
 /** A figure's recorded flight: show-axis samples with smoke state and attitude. */

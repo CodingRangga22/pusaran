@@ -4,6 +4,10 @@
 
 import { clamp } from './vector-math.js';
 
+// HUD white is a touch below pure white: the freshest smoke at the tail stays the brightest
+// thing on screen, so the eye goes to the aircraft and its ribbon first.
+const INK = '#eef0f2';
+
 const TAU = Math.PI * 2;
 
 function bezel(ctx, x, y, r, seed) {
@@ -89,7 +93,7 @@ function needle(ctx, x, y, r, a, len = 0.82, color = '#f7f3e6', width = 3.2) {
 function label(ctx, x, y, r, _name, value, dx = 0, dy = 0.42) {
   // The name is on the placard under the face; inside the face only the digital reading.
   if (value) {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = INK;
     ctx.font = `bold ${Math.round(r * 0.25)}px Arial, sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(value, x + dx * r, y + r * (dy + 0.27));
@@ -119,7 +123,7 @@ function attitude(ctx, x, y, r, pitchDeg, bankDeg) {
   const off = clamp(pitchDeg, -60, 60) * (r / 45);
   ctx.fillStyle = '#3f7cc0'; ctx.fillRect(-r * 2, -r * 2 + off, r * 4, r * 2);
   ctx.fillStyle = '#8a5a2e'; ctx.fillRect(-r * 2, off, r * 4, r * 2);
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.strokeStyle = INK; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(-r * 2, off); ctx.lineTo(r * 2, off); ctx.stroke();
   ctx.lineWidth = 1.2;
   for (const p of [-20, -10, 10, 20]) {
@@ -131,7 +135,7 @@ function attitude(ctx, x, y, r, pitchDeg, bankDeg) {
   ctx.beginPath(); ctx.moveTo(x - r * 0.5, y); ctx.lineTo(x - r * 0.18, y); ctx.lineTo(x - r * 0.1, y + r * 0.1); ctx.moveTo(x + r * 0.5, y); ctx.lineTo(x + r * 0.18, y); ctx.lineTo(x + r * 0.1, y + r * 0.1); ctx.stroke();
   ctx.fillStyle = '#ffb13b'; ctx.beginPath(); ctx.arc(x, y, 3, 0, TAU); ctx.fill();
   // Bank scale.
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6;
+  ctx.strokeStyle = INK; ctx.lineWidth = 1.6;
   for (const b of [-60, -30, -20, -10, 0, 10, 20, 30, 60]) {
     const a = (b * Math.PI) / 180 - Math.PI / 2;
     ctx.beginPath(); ctx.moveTo(x + Math.cos(a) * r * 0.84, y + Math.sin(a) * r * 0.84); ctx.lineTo(x + Math.cos(a) * r * 0.95, y + Math.sin(a) * r * 0.95); ctx.stroke();
@@ -200,7 +204,7 @@ export function drawPanel(ctx, x, y, w, h, d) {
   let cx = cxAt(0);
   bezel(ctx, cx, cy, r, 1);
   let ang = dial(ctx, cx, cy, r, -2.25, 2.25, 0, 240, 40, 10, (v) => (v === 0 ? '' : String(v)), [[56, 110, '#3aa655'], [110, 200, '#d9b23a'], [200, 240, '#c8372d']]);
-  needle(ctx, cx, cy, r, ang(clamp(d.kt, 0, 240)), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(clamp(d.kt, 0, 240)), 0.85, INK);
   label(ctx, cx, cy, r, 'AIRSPEED', `${Math.round(d.kt)}`);
   glare(ctx, cx, cy, r);
   // 2 attitude
@@ -212,7 +216,7 @@ export function drawPanel(ctx, x, y, w, h, d) {
   cx = cxAt(2);
   bezel(ctx, cx, cy, r, 3);
   dial(ctx, cx, cy, r, 0, TAU * 0.999, 0, 1000, 100, 20, (v) => (v === 1000 ? '' : String(v / 100)));
-  needle(ctx, cx, cy, r, ((d.ft % 1000) / 1000) * TAU - Math.PI / 2, 0.86, '#ffffff', 2.6);
+  needle(ctx, cx, cy, r, ((d.ft % 1000) / 1000) * TAU - Math.PI / 2, 0.86, INK, 2.6);
   needle(ctx, cx, cy, r, ((d.ft % 10000) / 10000) * TAU - Math.PI / 2, 0.55, '#ffb13b', 4.2);
   label(ctx, cx, cy, r, 'ALT ×100 FT', '', 0, -0.27);
   glare(ctx, cx, cy, r);
@@ -220,7 +224,7 @@ export function drawPanel(ctx, x, y, w, h, d) {
   cx = cxAt(3);
   bezel(ctx, cx, cy, r, 4);
   ang = dial(ctx, cx, cy, r, -1.5 * Math.PI + 0.25, 0.5 * Math.PI - 0.25, -4000, 4000, 1000, 500, (v) => String(Math.abs(v / 1000)));
-  needle(ctx, cx, cy, r, ang(clamp(d.fpm, -4000, 4000)), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(clamp(d.fpm, -4000, 4000)), 0.85, INK);
   label(ctx, cx, cy, r, 'VSI', '', 0.5, 0);
   glare(ctx, cx, cy, r);
   // 5 heading
@@ -233,21 +237,21 @@ export function drawPanel(ctx, x, y, w, h, d) {
   bezel(ctx, cx, cy, r, 6);
   ang = dial(ctx, cx, cy, r, -2.25, 2.25, -4, 10, 2, 1, (v) => String(v), [[-4, -2, '#c8372d'], [5, 7, '#d9b23a'], [7, 10, '#c8372d']]);
   needle(ctx, cx, cy, r, ang(clamp(d.peakG, -4, 10)), 0.7, '#e0693a', 2);
-  needle(ctx, cx, cy, r, ang(clamp(d.g, -4, 10)), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(clamp(d.g, -4, 10)), 0.85, INK);
   label(ctx, cx, cy, r, 'G', d.g.toFixed(1));
   glare(ctx, cx, cy, r);
   // 7 tachometer
   cx = cxAt(6);
   bezel(ctx, cx, cy, r, 7);
   ang = dial(ctx, cx, cy, r, -2.25, 2.25, 0, 3000, 500, 100, (v) => String(v / 100), [[1800, 2700, '#3aa655'], [2700, 3000, '#c8372d']]);
-  needle(ctx, cx, cy, r, ang(clamp(d.rpm, 0, 3000)), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(clamp(d.rpm, 0, 3000)), 0.85, INK);
   label(ctx, cx, cy, r, 'RPM', `${Math.round(d.rpm / 10) * 10}`);
   glare(ctx, cx, cy, r);
   // 8 fuel
   cx = cxAt(7);
   bezel(ctx, cx, cy, r, 8);
   ang = dial(ctx, cx, cy, r, -2.1, 2.1, 0, 100, 25, 5, (v) => (v === 0 ? 'E' : v === 100 ? 'F' : ''), [[0, d.bingo * 100, '#c8372d'], [d.bingo * 100, 100, '#3aa655']]);
-  needle(ctx, cx, cy, r, ang(d.fuel * 100), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(d.fuel * 100), 0.85, INK);
   label(ctx, cx, cy, r, 'FUEL %', `${Math.round(d.fuel * 100)}`);
   glare(ctx, cx, cy, r);
   // 9 smoke oil
@@ -261,7 +265,7 @@ export function drawPanel(ctx, x, y, w, h, d) {
   cx = cxAt(9);
   bezel(ctx, cx, cy, r, 10);
   ang = dial(ctx, cx, cy, r, -2.1, 2.1, 40, 140, 20, 10, (v) => String(v), [[60, 110, '#3aa655'], [110, 125, '#d9b23a'], [125, 140, '#c8372d']]);
-  needle(ctx, cx, cy, r, ang(clamp(d.oilTemp, 40, 140)), 0.85, '#ffffff');
+  needle(ctx, cx, cy, r, ang(clamp(d.oilTemp, 40, 140)), 0.85, INK);
   label(ctx, cx, cy, r, 'OIL °C', `${Math.round(d.oilTemp)}`);
   glare(ctx, cx, cy, r);
 

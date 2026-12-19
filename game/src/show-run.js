@@ -7,7 +7,7 @@ import { createConsumables, burnConsumables, fuelFraction, oilFraction } from '.
 import { createDamage, stepDamage, worstPart } from './damage.js';
 import { BOX, fromShow, judgeGatePass, toShow } from './display-box.js';
 import { placeFigure, traceLength, FIGURES } from './figure-trace.js';
-import { scoreFigure } from './figure-score.js';
+import { provisionalScore, scoreFigure } from './figure-score.js';
 import { createFlight, stepFlight } from './flight-model.js';
 import { approachPath, deadStickPath, gradeLanding } from './landing.js';
 import { hashSeed } from './random.js';
@@ -183,6 +183,7 @@ function startFigure(run) {
   run.gatePass = judgeGatePass(run.figure.gate, s, f.airspeed);
   run.phase = 'figure';
   run.record = createFigureRecord();
+  run.live = null;
   run.disc = createDiscipline();
   run.figureStart = run.t;
   run.progress = 0;
@@ -242,6 +243,7 @@ function finishFigure(run, missed = false) {
   radio(run, res.voided ? 'Safety call. That one does not count.' : res.final >= 7.5 ? 'Lovely shape from the tower. Keep going.' : 'Judges have it. Next figure.');
 
   run.record = null;
+  run.live = null;
   run.figIndex += 1;
   const exitDir = Math.sign(run.flight.vel.x) || fig.exitDir;
   if (run.figIndex < run.figureIds.length) {
@@ -357,6 +359,11 @@ export function stepRun(run, input, dt) {
     stepDiscipline(run.disc, f.throttle, f.rollAccum, dt);
     if (s.w < BOX.wMin) run.record.crowdBreach = true;
     const n = run.figure.points.length;
+    // The judges mark as you fly: twice a second, the trace so far against the ideal so far.
+    if (run.stepCount % 30 === 0 && run.progress >= 0.2 * n) {
+      const r = provisionalScore(run.figure, run.record, run.gatePass, hashSeed(run.seed, run.figIndex, 'judges'), run.progress);
+      run.live = { marks: r.marks, final: r.final };
+    }
     const maxTime = traceLength(run.figure.points) / 35 + 14;
     if (run.progress >= n - 3 || run.t - run.figureStart > maxTime || run.lostTime > 3) {
       run.prevAhead = undefined;

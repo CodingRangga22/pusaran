@@ -34,7 +34,7 @@ for s in shots:
         if os.path.getsize(dest) <= MAX_BYTES:
             break
     size = os.path.getsize(dest)
-    raw.resize((300, round(300 * 800 / 1280)), Image.LANCZOS).save(os.path.join(review, name.replace('.jpg', '.png')))
+    raw.resize((300, round(300 * 800 / 1280)), Image.BOX).save(os.path.join(review, name.replace('.jpg', '.png')))
     finished.append((name, raw))
     print(f'{name}: 1280x800 JPEG q{q} {size} bytes {"OK" if size <= MAX_BYTES else "OVER"}')
 

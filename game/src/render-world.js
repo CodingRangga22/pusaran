@@ -17,7 +17,6 @@ const hazed = (c, haze, dist, scale) => hazedRaw(c, haze, dist * HAZE_K, scale);
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
-const SMOKE_DRAW_WIDTH = 1.8; // the ribbon is drawn at the same larger-than-life scale as the aircraft
 
 /** Static scenery for a show, built once from its seed, its venue's terrain and its light. */
 export function createScene(show, seed) {
@@ -978,79 +977,34 @@ export function drawRibbon(ctx, P, figure, cut, scene) {
 let smokeLayer = null;
 
 /**
- * The smoke ribbon: each strand drawn as a continuous band whose width tapers from a narrow
- * tip at the nozzle and widens with age, whose alpha fades with age, with a soft blurred
- * body, a sunlit core and a shaded underside. Clipped away from the HUD panels in `clip`.
+ * The smoke ribbon, stroked: each strand is a path through its recorded trail points with
+ * round joins and round caps, 26 px wide at its newest end tapering to 4 px at its oldest,
+ * near-white warm (#FFF6EC), alpha 0.95 at the newest end falling to 0 at the oldest. A strand
+ * from an earlier figure keeps that profile, scaled down as it ages. While smoke is on, the
+ * newest strand's last point is the drawn tail itself, so there is never a gap between the
+ * aircraft and its smoke. Drawn into the world, above the terrain; clipped away from the HUD
+ * panels in `clip`, which are drawn over it.
  */
+export const RIBBON = { tailPx: 26, endPx: 4, tailAlpha: 0.95, color: [255, 246, 236], hotPx: 36 };
 export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null) {
-  const L = scene.light;
-  const night = Boolean(L.night);
-  // Warm white, opaque at the nozzle: the brightest thing in the sky. The underside is a warm
-  // cream, never grey, so the ribbon keeps an edge against a pale sky without dirtying it.
-  // Warm white body; only the core at the tail is pure white, so the brightest smoke is there.
-  const body = night ? [255, 238, 214] : mix([250, 243, 230], rgb('#fbe9cf'), 0.3 * L.warm);
-  const under = night ? [150, 130, 170] : [246, 228, 204];
-  // While smoke is on, the freshest strand ends exactly at the drawn tail: points the sim laid
-  // ahead of it are dropped and the tail itself is the ribbon's first point.
-  if (tail && strands.length) {
-    const s = strands[strands.length - 1];
-    const last = s[s.length - 1];
-    if (last && last.age < 0.6) {
-      while (s.length > 1 && (s[s.length - 1].pos.x - tail.pos.x) * tail.fwd.x + (s[s.length - 1].pos.y - tail.pos.y) * tail.fwd.y + (s[s.length - 1].pos.z - tail.pos.z) * tail.fwd.z > -0.5) s.pop();
-      s.push({ pos: tail.pos, width: s[s.length - 1].width, alpha: 1, age: 0 });
-    }
+  const night = Boolean(scene.light.night);
+  const color = night ? [255, 236, 214] : RIBBON.color;
+  strands = strands.map((s) => s.slice());
+  if (tail) {
+    // The strand still being laid: drop what the sim laid ahead of the tail, end on the tail.
+    let s = strands[strands.length - 1];
+    if (!s || s[s.length - 1].age > 0.6) { s = []; strands.push(s); }
+    const ahead = (q) => (q.pos.x - tail.pos.x) * tail.fwd.x + (q.pos.y - tail.pos.y) * tail.fwd.y + (q.pos.z - tail.pos.z) * tail.fwd.z > -0.5;
+    while (s.length && ahead(s[s.length - 1])) s.pop();
+    s.push({ pos: tail.pos, width: 0, alpha: 1, age: 0, tail: true });
   }
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
   }
   const sc = smokeLayer.getContext('2d');
-  sc.clearRect(0, 0, W, H);
-  const bands = [];
-  for (const strand of strands) {
-    const pts = [];
-    for (const q of strand) {
-      const p = P.project(q.pos);
-      if (!p) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      const near = smoothstep(4, 18, p.z); // smoke the camera flies through would fill the screen
-      const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 26);
-      if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near, age: q.age, w: q.width });
-    }
-    if (pts.length > 1) bands.push(pts);
-  }
-  // Widest at the tail: no part of a band is drawn wider than its newest end, so a trail
-  // that passes the camera never flares like a jet, while a figure far off keeps its width.
-  // Where a strand thins away at its old end, the band thins with it on screen too, even
-  // when that end is nearer the camera than the tail.
-  for (const b of bands) {
-    const head = b[b.length - 1];
-    for (const p of b) p.hw = Math.min(p.hw, head.hw * Math.min(1, p.w / head.w));
-  }
-  // Offsets either side of each band point, from the screen-space direction of the band.
-  const sides = (pts, k, dy = 0) => pts.map((p, i) => {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-    let nx = -(b.y - a.y), ny = b.x - a.x;
-    const l = Math.hypot(nx, ny) || 1;
-    nx /= l; ny /= l;
-    return { l: { x: p.x + nx * p.hw * k, y: p.y + ny * p.hw * k + dy * p.hw }, r: { x: p.x - nx * p.hw * k, y: p.y - ny * p.hw * k + dy * p.hw }, a: p.a };
-  });
-  const paint = (g, pts, k, color, alpha, dy = 0) => {
-    const s = sides(pts, k, dy);
-    for (let i = 0; i < s.length - 1; i++) {
-      const A = s[i], B = s[i + 1];
-      const al = ((A.a + B.a) / 2) * alpha;
-      if (al < 0.01) continue;
-      g.fillStyle = css(color, al);
-      g.beginPath();
-      g.moveTo(A.l.x, A.l.y); g.lineTo(B.l.x, B.l.y); g.lineTo(B.r.x, B.r.y); g.lineTo(A.r.x, A.r.y);
-      g.closePath();
-      g.fill();
-    }
-  };
-  // Body into the offscreen layer, then composited blurred: soft edges, no seams.
-  for (const b of bands) paint(sc, b, 1.15, under, 0.35, 0.2);
-  for (const b of bands) paint(sc, b, 1.0, body, 1);
+  sc.lineCap = 'round';
+  sc.lineJoin = 'round';
   ctx.save();
   if (clip.length) {
     ctx.beginPath();
@@ -1058,23 +1012,65 @@ export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null) {
     for (const r of clip) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h); ctx.lineTo(r.x + r.w, r.y); ctx.closePath(); }
     ctx.clip('evenodd');
   }
-  ctx.filter = 'blur(2.5px)';
-  ctx.drawImage(smokeLayer, 0, 0);
-  ctx.filter = 'none';
-  // The sunlit core: pure white and opaque at the tail, gone within a few seconds, so the
-  // brightest smoke is always right behind the aircraft.
-  for (const b of bands) {
-    if (b[b.length - 1].age > 0.3) continue; // only the strand still leaving the tail
-    let run = 0;
-    const core = b.map((p, i) => p).reverse().map((p, i, r) => {
-      if (i) run += Math.hypot(p.x - r[i - 1].x, p.y - r[i - 1].y);
-      return { ...p, a: p.a * clamp(1 - run / 34, 0, 1) };
-    }).reverse();
-    paint(ctx, core, 0.5, [255, 255, 255], night ? 0.6 : 1, -0.1);
-  }
-  if (night) {
-    ctx.globalCompositeOperation = 'lighter';
-    for (const b of bands) paint(ctx, b, 0.9, [255, 170, 90], 0.12);
+  for (const strand of strands) {
+    if (strand.length < 2) continue;
+    const n = strand.length;
+    const fresh = strand[n - 1].age;
+    const fade = strand[n - 1].tail ? 1 : clamp(1 - fresh / 60, 0, 1) ** 1.2;
+    if (fade <= 0.01) continue;
+    // Project, keeping the position along the strand (0 oldest .. 1 newest); thin out points
+    // closer than 2 px on screen. Points behind the camera break the path.
+    const runs = [];
+    let cur = [];
+    for (let i = 0; i < n; i++) {
+      const p = P.project(strand[i].pos);
+      if (!p || p.z < 1) { if (cur.length > 1) runs.push(cur); cur = []; continue; }
+      const u = i / (n - 1);
+      const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
+      const last = cur[cur.length - 1];
+      if (last && i < n - 1 && Math.hypot(p.x - last.x, p.y - last.y) < 2) continue;
+      cur.push({ x: p.x, y: p.y, w: (RIBBON.endPx + (RIBBON.tailPx - RIBBON.endPx) * u) * (0.35 + 0.65 * fade), a: RIBBON.tailAlpha * u ** 0.7 * fade * near });
+    }
+    if (cur.length > 1) runs.push(cur);
+    if (!runs.length) continue;
+    // Split long segments into short ones, so width, alpha and the hot core vary smoothly.
+    for (let k = 0; k < runs.length; k++) {
+      const r = runs[k], out = [r[0]];
+      for (let i = 1; i < r.length; i++) {
+        const A = r[i - 1], B = r[i], m = Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 6);
+        for (let j = 1; j <= m; j++) { const t = j / m; out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, w: A.w + (B.w - A.w) * t, a: A.a + (B.a - A.a) * t }); }
+      }
+      runs[k] = out;
+    }
+    sc.clearRect(0, 0, W, H);
+    const live = strand[n - 1].tail;
+    for (const r of runs) {
+      // The last few px at the nozzle are white-hot: the freshest smoke is the brightest thing.
+      let back = 0;
+      for (let i = r.length - 1; i >= 0; i--) { r[i].hot = live ? clamp(1 - back / RIBBON.hotPx, 0, 1) : 0; if (i) back += Math.hypot(r[i].x - r[i - 1].x, r[i].y - r[i - 1].y); }
+      // Oldest to newest, one stroked path per stretch of equal width, alpha and heat. Inside a
+      // stretch the joins are round; stretches meet end to end with butt caps, so no two strokes
+      // overlap and nothing stacks into beads. The two ends of the ribbon get round caps.
+      const key = (q) => `${Math.round(q.w * 2)}|${Math.round(q.a * 64)}|${Math.round(q.hot * 16)}`;
+      let i = 1;
+      while (i < r.length) {
+        const k = key(r[i]);
+        let j = i;
+        while (j + 1 < r.length && key(r[j + 1]) === k) j++;
+        const B = r[j];
+        if (B.a >= 0.004) {
+          sc.lineWidth = B.w;
+          sc.lineCap = i === 1 || j === r.length - 1 ? 'round' : 'butt';
+          sc.strokeStyle = css(B.hot ? mix(color, [255, 255, 255], B.hot) : color, B.a);
+          sc.beginPath();
+          sc.moveTo(r[i - 1].x, r[i - 1].y);
+          for (let m = i; m <= j; m++) sc.lineTo(r[m].x, r[m].y);
+          sc.stroke();
+        }
+        i = j + 1;
+      }
+    }
+    ctx.drawImage(smokeLayer, 0, 0);
   }
   ctx.restore();
 }

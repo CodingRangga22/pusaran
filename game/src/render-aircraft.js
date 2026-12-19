@@ -6,6 +6,8 @@
 // Also: its ground shadow, the formation lead, night nav lights, and the hangar portrait.
 
 import { css, hazed, lit, mix, rgb, shade } from './color.js';
+
+const PAINT_MAX = 234; // luminance ceiling for lit paint
 import { add, clamp, cross, dot, normalize, scale, sub, v3 } from './vector-math.js';
 
 /** Display scale: the aircraft is drawn larger than life so it reads in every shot. */
@@ -203,7 +205,7 @@ export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, size
   // Halo pass: a soft light outline around the whole machine, so it separates from the ground.
   ctx.save();
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = night ? 'rgba(255,220,170,0.28)' : 'rgba(255,246,228,0.5)';
+  ctx.strokeStyle = night ? 'rgba(255,220,170,0.28)' : 'rgba(234,229,218,0.5)';
   ctx.lineWidth = clamp((0.25 * P.focal) / Math.max(dist, 1), 2, 6);
   for (const fc of faces) {
     ctx.beginPath();
@@ -226,6 +228,9 @@ export function drawAircraft(ctx, P, f, plane, scene, t, engineOff = false, size
       c = mix(mix(c, [150, 200, 230], 0.25), [255, 246, 225], spec * 0.8 + 0.12);
     }
     c = hazed(c, haze, dist, 9000);
+    // The brightest paint stays under the freshest smoke, which is the one white-hot thing.
+    const lum = 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
+    if (lum > PAINT_MAX) c = c.map((v) => v * (PAINT_MAX / lum));
     ctx.fillStyle = css(c, fc.paint === 'glass' ? 0.94 : 1);
     ctx.beginPath();
     ctx.moveTo(fc.s[0].x, fc.s[0].y);
