@@ -4,8 +4,11 @@
 //   ?shot=cover | decision | verdict | programme  [&seed=N]
 // Decision: &hidecard=1 hides the trace card; cam/yaw/pitch/dist work there too.
 // Optional tuning for the cover: &show=2&fig=1&at=0.4&cam=chase|orbit&yaw=0.6&pitch=0.2&dist=40
+// cam=frame&side=-1&lk=0.3 frames the figure's own plane; &len=2 flies the full programme.
 
 import { autopilotInput } from './autopilot.js';
+import { fromShow } from './display-box.js';
+import { add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
 import { updateCamera } from './camera.js';
 import { createCareer, refitsFor } from './career.js';
 import { ALL_SHOWS, PROGRAMME_LENGTHS } from './shows.js';
@@ -78,6 +81,35 @@ export function prepareShot(name, seed, k) {
     updateCamera(state.cam, run.flight, DT, run.t);
   }
 
+  // A framing camera for the cover: set off the figure's plane (yaw from its normal toward
+  // the direction of flight, pitch up, dist), looking part way (lk) from the aircraft to the
+  // curve already flown, so the smoke behind the aircraft shows the figure.
+  function frameIfAsked(run) {
+    if (q.get('cam') !== 'frame') return;
+    const prev = run.results[run.results.length - 1];
+    const shown = run.phase === 'figure' ? run.figure.points.slice(0, run.progress + 1) : prev?.ideal ?? [];
+    const f = run.flight;
+    const curve = shown.map(fromShow);
+    const c = curve.length ? scale(curve.reduce((s, p) => add(s, p), v3()), 1 / curve.length) : f.pos;
+    // Yaw is measured off the figure plane's normal (side picks which face), so a vertical
+    // figure keeps a steady frame while the aircraft points straight up or down.
+    const fig = run.phase === 'figure' ? run.figure : prev;
+    const p0 = fig?.ideal?.[0] ?? fig?.points?.[0];
+    if (!p0) return;
+    const along = normalize(sub(fromShow({ ...p0, u: p0.u + 1 }), fromShow(p0)));
+    const across = scale(normalize(sub(fromShow({ ...p0, w: p0.w + 1 }), fromShow(p0))), num('side', 1));
+    const yaw = num('yaw', 0.6), pitch = num('pitch', 0.1);
+    const dir = normalize(add(add(scale(across, Math.cos(yaw)), scale(along, Math.sin(yaw))), v3(0, Math.tan(pitch), 0)));
+    const cam = state.cam;
+    cam.mode = 'orbit';
+    cam.pos = addScaled(f.pos, dir, num('dist', 30));
+    const look = lerpVec(f.pos, c, num('lk', 0.3));
+    cam.fwd = normalize(sub(look, cam.pos));
+    cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
+    cam.up = cross(cam.fwd, cam.right);
+    cam.fov = num('fov', 62);
+  }
+
   if (name === 'decision') {
     const showIndex = num('show', 1);
     k.startShow(showIndex, 1, seed);
@@ -100,6 +132,7 @@ export function prepareShot(name, seed, k) {
     ? advance(state, (r) => r.phase === 'transit' && r.figIndex === fig && distanceToGate(r) < gd)
     : advance(state, (r) => r.phase === 'figure' && r.figIndex === fig && r.progress >= at * r.figure.points.length);
   orbitIfAsked(run);
+  frameIfAsked(run);
   // Keep the previous figure's real result banner on screen for the cover.
   const prev = run.results[run.results.length - 1];
   if (prev) {

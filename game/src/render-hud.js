@@ -476,36 +476,52 @@ export function drawTraceOverlay(ctx, res, x, y, w, h) {
 }
 
 /** World-pinned label with a leader line. */
-export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, banner = null, placed = []) {
+export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, banner = null, placed = [], avoid = []) {
   if (!at) return;
   ctx.font = `bold 15px ${FONT}`;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
   const h = lines.length * 19 + 8;
   // Keep the label in the clear middle of the screen: off the side columns and the tapes,
   // and never under the callout banner (it drops below the banner instead).
-  let y = clamp(at.y - 26, 96 + h, 560);
-  if (banner && y - h < banner.y + banner.h + 4 && y > banner.y - 4) y = Math.min(560, banner.y + banner.h + 6 + h);
-  // Off the tapes when level with them; never on a label already placed this frame (step
-  // down below it, or leave this one out).
-  const xFor = (yy) => {
+  const xFor = (yy, want = at.x) => {
     const nearTapes = yy - h < 570 && yy > 180;
-    return clamp(at.x, (nearTapes ? 420 : 292) + w / 2, W - (nearTapes ? 414 : 292) - w / 2);
+    return clamp(want, (nearTapes ? 420 : 292) + w / 2, W - (nearTapes ? 414 : 292) - w / 2);
   };
-  const hitAt = (xx, yy) => placed.find((r) => xx - w / 2 < r.x + r.w + 4 && xx + w / 2 > r.x - 4 && yy - h < r.y + r.h + 4 && yy > r.y - 4);
-  let x = xFor(y);
-  for (let tries = 0; ; tries++) {
-    const hit = hitAt(x, y);
-    if (!hit) break;
-    if (tries === 3) return;
-    y = hit.y + hit.h + 8 + h;
-    if (y > 600) return;
-    x = xFor(y);
+  const overlaps = (xx, yy, r) => xx - w / 2 < r.x + r.w + 6 && xx + w / 2 > r.x - 6 && yy - h < r.y + r.h + 6 && yy > r.y - 6;
+  const underBanner = (yy) => banner && yy - h < banner.y + banner.h + 4 && yy > banner.y - 4;
+  const clear = (xx, yy) => yy - h >= 96 && yy <= 580 && !underBanner(yy) && !placed.some((r) => overlaps(xx, yy, r)) && !avoid.some((r) => overlaps(xx, yy, r));
+  // Candidates: above the anchor (the usual place), then beside any ring it would cross,
+  // then below. A label is never drawn over a ring's stroke or another label: it moves or
+  // is left out.
+  const cands = [[at.x, at.y - 30]];
+  for (const r of avoid) {
+    cands.push([at.x, r.y - 10], [r.x + r.w + 12 + w / 2, at.y + h / 2], [r.x - 12 - w / 2, at.y + h / 2], [at.x, r.y + r.h + 10 + h]);
   }
+  cands.push([at.x, at.y + 30 + h]);
+  if (banner) cands.push([at.x, banner.y + banner.h + 8 + h]);
+  let spot = null;
+  for (const [cx, cy] of cands) {
+    const yy = clamp(cy, 96 + h, 580);
+    const xx = xFor(yy, cx);
+    if (clear(xx, yy)) { spot = [xx, yy]; break; }
+  }
+  if (!spot) return;
+  const [x, y] = spot;
   placed.push({ x: x - w / 2, y: y - h, w, h });
-  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(x, y); ctx.stroke();
-  ctx.fillStyle = 'rgba(26,18,12,0.78)';
+  // The leader runs from a dot on the thing labelled to the nearest edge of the plate.
+  const ex = clamp(at.x, x - w / 2, x + w / 2), ey = clamp(at.y, y - h, y);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(20,14,10,0.7)'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(at.x, at.y, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = 'rgba(26,18,12,0.92)';
   ctx.fillRect(x - w / 2, y - h, w, h);
+  ctx.strokeStyle = color; ctx.lineWidth = 1.5;
   ctx.strokeRect(x - w / 2, y - h, w, h);
   registerBox(`pin ${lines[0]}`, x - w / 2, y - h, w, h);
   lines.forEach((l, i) => text(ctx, l, x, y - h + 14 + i * 19, 15, i === 0 ? color : '#fff', 'center'));
@@ -538,7 +554,7 @@ export function drawHud(ctx, run, W, H, view) {
   for (const p of view.pins) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
-    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed);
+    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, view.rings ?? []);
   }
   headingRibbon(ctx, W / 2, 8, 420, r.heading);
   speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);

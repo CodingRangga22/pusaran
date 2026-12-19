@@ -51,8 +51,8 @@ export function ribbonStrands(smoke, t, wind) {
     const age = t - q.born;
     const pos = addScaled(q, wind, age * 0.22);
     pos.y += age * 0.05; // warm smoke lifts a little
-    const plume = 0.6 + 0.4 * clamp(age / 0.5, 0, 1); // swells out of the nozzle
-    const taper = 1 - 0.62 * clamp(age / 40, 0, 1) ** 0.8; // then thins with age
+    const plume = 0.7 + 0.3 * clamp(age / 0.12, 0, 1); // swells out of the nozzle, full just behind the tail
+    const taper = 1 - 0.6 * clamp(age / 30, 0, 1) ** 0.7; // then thins with age
     const width = BIRTH_WIDTH * plume * taper;
     const alpha = clamp(1 - age / LIFETIME, 0, 1) ** 1.3;
     cur.push({ pos, width, alpha, age });

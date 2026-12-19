@@ -13,7 +13,7 @@ import { css, hazed, mix, rgb, shade } from './color.js';
 import { DEG, clamp, normalize, smoothstep, v3 } from './vector-math.js';
 
 const FAR = 28000;
-const SMOKE_DRAW_WIDTH = 2.1; // the ribbon is drawn at the same larger-than-life scale as the aircraft
+const SMOKE_DRAW_WIDTH = 2.8; // the ribbon is drawn at the same larger-than-life scale as the aircraft
 
 /** Static scenery for a show, built once from its seed, its venue's terrain and its light. */
 export function createScene(show, seed) {
@@ -761,7 +761,12 @@ export function drawGate(ctx, P, gate, label, active) {
   }
   ctx.restore();
   const top = P.project(v3(c.x, c.y + gate.radius + 6, c.z));
-  return top ? { x: top.x, y: top.y, label } : null;
+  // The ring's screen box, glow included, so labels can keep clear of its stroke.
+  const seen = pts.filter(Boolean);
+  const xs = seen.map((p) => p.x), ys = seen.map((p) => p.y);
+  const pad = w * 1.3;
+  const box = seen.length ? { x: Math.min(...xs) - pad, y: Math.min(...ys) - pad, w: Math.max(...xs) - Math.min(...xs) + 2 * pad, h: Math.max(...ys) - Math.min(...ys) + 2 * pad } : null;
+  return top ? { x: top.x, y: top.y, label, box } : null;
 }
 
 /**
@@ -846,7 +851,7 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
   const L = scene.light;
   const night = Boolean(L.night);
   const body = night ? [255, 238, 214] : mix([246, 244, 240], rgb('#ffe2c0'), 0.25 * L.warm);
-  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [118, 112, 118], 0.7); // shaded side, for contrast against a pale sky
+  const under = night ? [150, 130, 170] : mix(rgb(L.sky[1]), [104, 98, 108], 0.85); // shaded side, for contrast against a pale sky
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
@@ -862,9 +867,18 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
       const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
       const hw = Math.min((q.width * SMOKE_DRAW_WIDTH * P.focal) / p.z / 2, 60);
       if (hw < 0.3 || near < 0.02) { if (pts.length > 1) bands.push(pts.splice(0)); else pts.length = 0; continue; }
-      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near });
+      pts.push({ x: p.x, y: p.y, hw, a: q.alpha * near, age: q.age });
     }
     if (pts.length > 1) bands.push(pts);
+  }
+  // Widest just behind the tail: going back from the newest smoke, the band never grows on
+  // screen, so a trail that passes the camera thins with age instead of flaring like a jet.
+  for (const b of bands) {
+    let cap = Infinity;
+    for (let i = b.length - 1; i >= 0; i--) {
+      if (b[i].age > 0.12) cap = Math.min(cap, b[i].hw);
+      b[i].hw = Math.min(b[i].hw, cap);
+    }
   }
   // Offsets either side of each band point, from the screen-space direction of the band.
   const sides = (pts, k, dy = 0) => pts.map((p, i) => {
@@ -888,7 +902,7 @@ export function drawSmoke(ctx, P, strands, scene, clip = []) {
     }
   };
   // Body into the offscreen layer, then composited blurred: soft edges, no seams.
-  for (const b of bands) paint(sc, b, 1.25, under, 0.55, 0.22);
+  for (const b of bands) paint(sc, b, 1.25, under, 0.72, 0.24);
   for (const b of bands) paint(sc, b, 1.0, body, 0.86);
   ctx.save();
   if (clip.length) {

@@ -184,20 +184,22 @@ export function renderFlying(run, scene, cam) {
   drawWorld(ctx, P, scene, W, H);
   drawAircraftShadow(ctx, P, run.flight, scene);
   const pins = [];
-  // Every gate still to fly, the next one bright.
+  const rings = [];
+  // The gate of the figure in hand (ahead in the turnaround, behind once entered, where the
+  // smoke starts) and the next gate, dimmer.
   if (run.figure) {
     if (run.phase === 'transit' || run.phase === 'figure') {
       const g = run.figure.gate;
-      if (run.phase === 'transit') {
-        const at = drawGate(ctx, P, g, '', true);
-        const kt = g.speedWin.map((v) => Math.round(v * MS_TO_KT));
-        const ft = g.altWin.map((v) => Math.round(v * M_TO_FT));
-        if (at) pins.push({ at, lines: [`GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()}`, `${kt[0]}–${kt[1]} KT · ${ft[0]}–${ft[1]} FT`] });
-      }
+      const at = drawGate(ctx, P, g, '', true);
+      if (at?.box) rings.push(at.box);
+      const kt = g.speedWin.map((v) => Math.round(v * MS_TO_KT));
+      const ft = g.altWin.map((v) => Math.round(v * M_TO_FT));
+      if (at) pins.push({ at, lines: [`GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()}`, `${kt[0]}–${kt[1]} KT · ${ft[0]}–${ft[1]} FT`] });
       const ideal = drawIdealTrace(ctx, P, run.figure, run.phase === 'figure' ? run.progress : 0);
       const next = nextGatePreview(run);
       if (next) {
         const at = drawGate(ctx, P, next.gate, '', false);
+        if (at?.box) rings.push(at.box);
         if (at) pins.push({ at, lines: [`NEXT GATE ${run.figIndex + 2}/${run.figureIds.length}`, `${next.name.toUpperCase()} · ${next.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)).join('–')} KT`], color: '#ffd98a' });
       }
       // The dashed cyan line is labelled, last, so the gate labels win any clash.
@@ -221,7 +223,7 @@ export function renderFlying(run, scene, cam) {
   if (cam.mode !== 'cockpit') drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut);
   if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
   if (cam.mode === 'cockpit') drawCockpitFrame();
-  const view = { pins, gateDist: distanceToGate(run), lead: Boolean(lead) };
+  const view = { pins, rings, gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
   state.regions = [];
   if (hud.decision && run.decision) {
