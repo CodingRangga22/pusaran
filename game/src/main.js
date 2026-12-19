@@ -12,7 +12,8 @@ import { createInput, keyDown, keyUp, mouseDown, mouseMove, mouseUp, readControl
 import { drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights } from './render-aircraft.js';
 import { PANEL_H, drawHud, hudPanels, setFigureTable } from './render-hud.js';
 import { drawCareerBoard, drawDebrief } from './render-screens.js';
-import { createScene, drawGate, drawIdealTrace, drawRibbon, drawSmoke, drawWorld } from './render-world.js';
+import { createScene, drawGate, drawGhostTrace, drawIdealTrace, drawRibbon, drawSmoke, drawWorld } from './render-world.js';
+import { ghostPoints } from './rival.js';
 import { ALL_SHOWS, PROGRAMME_LENGTHS } from './shows.js';
 import { distanceToGate, createShowRun, leadPosition, stepRun } from './show-run.js';
 import { ribbonStrands } from './smoke-trail.js';
@@ -202,8 +203,12 @@ export function renderFlying(run, scene, cam) {
         if (at?.box) rings.push(at.box);
         if (at) pins.push({ at, lines: [`NEXT GATE ${run.figIndex + 2}/${run.figureIds.length}`, `${next.name.toUpperCase()} · ${next.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)).join('–')} KT`], color: '#ffd98a' });
       }
-      // The dashed cyan line is labelled, last, so the gate labels win any clash.
+      // The rival's best line through this figure, faint, beside the ideal.
+      const rf = run.rival?.figures[run.figIndex];
+      const ghost = rf ? drawGhostTrace(ctx, P, ghostPoints(run.figure, rf)) : null;
+      // The dashed cyan line and the ghost are labelled last, so the gate labels win any clash.
       if (ideal) pins.push({ at: ideal, lines: ['IDEAL LINE'], color: '#aaf0ff' });
+      if (ghost) pins.push({ at: ghost, lines: [`${run.rival.name}'S BEST · ${rf.final.toFixed(1)}`], color: '#ff9ad5' });
     }
   }
   if (run.phase === 'approach') {

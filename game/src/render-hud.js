@@ -12,8 +12,9 @@ import { drawPanel } from './panel.js';
 import { crabAngle } from './wind.js';
 import { DEG, M_TO_FT, MS_TO_KT, clamp, headingOf, length } from './vector-math.js';
 import { fitText, registerBanner, registerBox } from './ui-fit.js';
+import { rivalGap } from './rival.js';
 
-export const PANEL_H = 120;
+export const PANEL_H = 136;
 const GOLD = '#ffc23d';
 const INK = 'rgba(26,18,12,0.76)'; // warm dark umber, the same ink as the boards
 const FONT = 'Arial, sans-serif';
@@ -75,6 +76,7 @@ export function hudReadings(run) {
     bingo: BINGO_FRACTION,
     oilTemp: 62 + 38 * f.throttle + 55 * (1 - engine) + Math.max(0, 60 - kt) * 0.12,
     trim: clamp(f.alpha * 3, -1, 1),
+    strip: run.strip ?? null,
   };
 }
 
@@ -392,6 +394,39 @@ function decisionBox(ctx, run, W, H) {
   return { x, y, w, h, buttons };
 }
 
+export const RIVAL_H = 64;
+
+/** The rival display pilot: portrait, name and the live gap after the figures flown so far. */
+function rivalBox(ctx, run, x, y, w) {
+  const rv = run.rival;
+  const g = rivalGap(run);
+  if (!rv || !g) return 0;
+  panelBox(ctx, x, y, w, RIVAL_H, null, 'rival');
+  const px = x + 34, py = y + RIVAL_H / 2;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.clip();
+  ctx.fillStyle = '#3b2a3e'; ctx.fillRect(px - 26, py - 26, 52, 52);
+  // Shoulders in a flying suit with the team scarf, face, leather helmet, goggles up.
+  ctx.fillStyle = '#5a6b4a'; ctx.beginPath(); ctx.ellipse(px, py + 27, 22, 12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = rv.scarf; ctx.beginPath(); ctx.ellipse(px, py + 17, 11, 5, 0, 0, Math.PI * 2); ctx.fill();
+  if (rv.long) { ctx.fillStyle = rv.hair; ctx.beginPath(); ctx.ellipse(px, py + 6, 15, 14, 0, 0, Math.PI * 2); ctx.fill(); }
+  ctx.fillStyle = rv.skin; ctx.beginPath(); ctx.ellipse(px, py + 2, 11, 13, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#6b4127'; ctx.beginPath(); ctx.ellipse(px, py - 6, 13, 10, 0, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.fillRect(px - 13, py - 6, 4, 12); ctx.fillRect(px + 9, py - 6, 4, 12);
+  ctx.fillStyle = '#9fd3e6'; ctx.strokeStyle = '#2a1d15'; ctx.lineWidth = 1.5;
+  for (const dx of [-5, 5]) { ctx.beginPath(); ctx.arc(px + dx, py - 9, 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = '#1b1410'; ctx.fillRect(px - 5, py + 1, 2, 2); ctx.fillRect(px + 3, py + 1, 2, 2);
+  ctx.restore();
+  ctx.strokeStyle = rv.scarf; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.stroke();
+  const tx = x + 68;
+  text(ctx, `RIVAL · ${rv.full}`, tx, y + 15, 13, '#ff9ad5');
+  const tone = g.n === 0 ? '#fff' : g.gap > 0 ? '#9fe3b0' : g.gap < 0 ? '#ff9c8f' : GOLD;
+  text(ctx, g.line, tx, y + 35, 15, tone);
+  text(ctx, `BEST RUN ${rv.total} PTS · GHOST LINE ON`, tx, y + 53, 11, '#b8c4cc', 'left', 'bold');
+  return RIVAL_H;
+}
+
 function radioBox(ctx, run, x, y, w) {
   const r = run.radio;
   if (!r || run.t - r.t > 9) return;
@@ -539,7 +574,8 @@ export function hudPanels(run, W, H) {
     { x: 312, y: 186, w: 98, h: 326 }, { x: 314, y: 516, w: 86, h: 52 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
     { x: 0, y: H - PANEL_H, w: W, h: PANEL_H },
   ];
-  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(108 + oh + 10, H - PANEL_H - 100), w: colW, h: 70 });
+  if (run.rival) rects.push({ x: 12, y: 108 + oh + 8, w: colW, h: RIVAL_H });
+  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: Math.max(108 + oh + 16 + RIVAL_H, H - PANEL_H - 100), w: colW, h: 70 });
   return rects;
 }
 
@@ -585,7 +621,8 @@ export function drawHud(ctx, run, W, H, view) {
   const colW = 268;
   showCard(ctx, run, 12, 12, colW);
   const oh = objectives(ctx, run, 12, 108, colW);
-  radioBox(ctx, run, 12, Math.max(108 + oh + 10, H - PANEL_H - 100), colW);
+  rivalBox(ctx, run, 12, 108 + oh + 8, colW);
+  radioBox(ctx, run, 12, Math.max(108 + oh + 16 + RIVAL_H, H - PANEL_H - 100), colW);
   const rx = W - colW - 12;
   judgesRow(ctx, run, rx, 12, colW);
   const rh = resources(ctx, run, rx, 96, colW);

@@ -59,6 +59,9 @@ venue, show, length, aircraft or refit on the board, the decision buttons and th
 5. Decisions arrive mid-show: push through a gust or reset, paint or save smoke oil, fly the
    hard figure on a tired airframe or substitute an easier one.
 6. Land on runway 09/27. The landing is graded and its points count.
+7. Every venue has a home display pilot whose best run is already on the board: the HUD
+   shows the live gap ("LEADING ARUM BY 46 PTS") and their best line through each figure
+   is drawn as a faint pink ghost beside the ideal trace.
 
 ## Checks
 
@@ -75,7 +78,7 @@ MAKEFUN_OUTPUT_DIR=out node main.ts   # the hand-in: game/, screenshots/, dossie
 
 `game/src/` holds one file per job: `flight-model.js`, `wind.js`, `figure-trace.js`,
 `figure-score.js`, `smoke-trail.js`, `fuel-smoke.js`, `damage.js`, `landing.js`,
-`display-box.js`, `terrain.js`, `aircraft.js`, `shows.js`, `career.js`, `show-run.js`,
+`display-box.js`, `terrain.js`, `aircraft.js`, `shows.js`, `career.js`, `rival.js`, `show-run.js`,
 `repositioning.js`, `autopilot.js`, the renderers (`render-world.js`, `render-aircraft.js`,
 `render-hud.js`, `panel.js`, `render-screens.js`, `ui-fit.js` for the text-overflow assert),
 `camera.js`, `input.js`, `audio.js` and `main.js`.

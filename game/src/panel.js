@@ -86,17 +86,30 @@ function needle(ctx, x, y, r, a, len = 0.82, color = '#f7f3e6', width = 3.2) {
   ctx.beginPath(); ctx.arc(x, y, r * 0.045, 0, TAU); ctx.fill();
 }
 
-function label(ctx, x, y, r, text, value, dx = 0, dy = 0.42) {
-  ctx.fillStyle = '#e8c38a';
-  ctx.font = `bold ${Math.round(r * 0.16)}px Arial, sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(text, x + dx * r, y + r * dy);
+function label(ctx, x, y, r, _name, value, dx = 0, dy = 0.42) {
+  // The name is on the placard under the face; inside the face only the digital reading.
   if (value) {
     ctx.fillStyle = '#ffffff';
     ctx.font = `bold ${Math.round(r * 0.25)}px Arial, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText(value, x + dx * r, y + r * (dy + 0.27));
   }
 }
+
+/** An engraved placard under a gauge face, the way a real panel is labelled. */
+function placard(ctx, x, y, text) {
+  ctx.font = 'bold 11px Arial, sans-serif';
+  const w = Math.max(44, ctx.measureText(text).width + 12);
+  ctx.fillStyle = '#0f1110';
+  ctx.fillRect(x - w / 2, y, w, 14);
+  ctx.strokeStyle = 'rgba(190,170,120,0.45)'; ctx.lineWidth = 1;
+  ctx.strokeRect(x - w / 2 + 0.5, y + 0.5, w - 1, 13);
+  ctx.fillStyle = '#efd7a6';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y + 7.5);
+}
+
+export const GAUGE_NAMES = ['AIRSPEED', 'ATT', 'ALT FT', 'VSI', 'HDG', 'G', 'RPM', 'FUEL', 'SMOKE OIL', 'OIL °C'];
 
 function attitude(ctx, x, y, r, pitchDeg, bankDeg) {
   ctx.save();
@@ -177,8 +190,9 @@ export function drawPanel(ctx, x, y, w, h, d) {
   ctx.beginPath(); ctx.arc(x + 292, y - 9, 4, 0, TAU); ctx.fill();
 
   const n = 10;
-  const r = Math.min(h * 0.4, (w / n) * 0.42);
-  const cy = y + h * 0.5 + 2;
+  // Faces, a placard row under them, then the bottom band (d.strip, when there is one).
+  const r = Math.min(h * 0.34, (w / n) * 0.42);
+  const cy = y + 9 + r;
   const step = w / n;
   const cxAt = (i) => x + step * (i + 0.5);
 
@@ -251,8 +265,19 @@ export function drawPanel(ctx, x, y, w, h, d) {
   label(ctx, cx, cy, r, 'OIL °C', `${Math.round(d.oilTemp)}`);
   glare(ctx, cx, cy, r);
 
+  for (let i = 0; i < n; i++) placard(ctx, cxAt(i), cy + r + 4, GAUGE_NAMES[i]);
+  if (d.strip) {
+    ctx.fillStyle = '#0c0d0c';
+    ctx.fillRect(x, y + h - 15, w, 15);
+    ctx.fillStyle = '#ffcf7a';
+    ctx.font = 'bold 11px Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    // Small caps by spacing: the strip reads as one engraved line.
+    ctx.fillText(d.strip.split('').join('\u200a'), x + w / 2, y + h - 7);
+  }
+
   // Trim tab indicator on the plate edge.
   const tx = x + w - 10, ty = y + 14;
-  ctx.fillStyle = '#0f1211'; ctx.fillRect(tx - 6, ty, 6, h - 28);
-  ctx.fillStyle = '#ffb13b'; ctx.fillRect(tx - 9, ty + (h - 28) * (0.5 - d.trim * 0.4) - 2, 12, 4);
+  ctx.fillStyle = '#0f1211'; ctx.fillRect(tx - 6, ty, 6, h - 44);
+  ctx.fillStyle = '#ffb13b'; ctx.fillRect(tx - 9, ty + (h - 44) * (0.5 - d.trim * 0.4) - 2, 12, 4);
 }

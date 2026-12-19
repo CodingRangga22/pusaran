@@ -439,9 +439,10 @@ function drawGround(ctx, P, scene, hz) {
   // Depth haze: a band that thickens toward the horizon over land and sea.
   if (hz) {
     const grd = ctx.createLinearGradient(hz.mid.x, hz.mid.y, hz.mid.x + hz.nx * 260, hz.mid.y + hz.ny * 260);
-    grd.addColorStop(0, css(haze, L.night ? 0.5 : 0.92));
-    grd.addColorStop(0.18, css(haze, L.night ? 0.3 : 0.6));
-    grd.addColorStop(0.5, css(haze, L.night ? 0.1 : 0.22));
+    const k = 1 - 0.6 * (L.clear ?? 0); // a clear-air venue keeps its colour to the horizon
+    grd.addColorStop(0, css(haze, L.night ? 0.5 : 0.92 * k));
+    grd.addColorStop(0.18, css(haze, L.night ? 0.3 : 0.6 * k));
+    grd.addColorStop(0.5, css(haze, L.night ? 0.1 : 0.22 * k));
     grd.addColorStop(1, css(haze, 0));
     ctx.fillStyle = grd;
     const ex = hz.B.x - hz.A.x, ey = hz.B.y - hz.A.y;
@@ -803,6 +804,37 @@ export function drawIdealTrace(ctx, P, figure, progress) {
   for (const i of order) {
     const p = proj[i];
     if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 230) return { x: p.x, y: p.y };
+  }
+  return null;
+}
+
+/**
+ * The rival's best line through the figure: a faint pink ghost beside the ideal trace,
+ * thin and continuous so it never reads as the dashed line you are scored against.
+ * Returns a point on it for its label, or null.
+ */
+export function drawGhostTrace(ctx, P, points) {
+  const proj = points.map((q) => {
+    const p = P.project(fromShow(q));
+    return p && p.z > 10 ? p : null;
+  });
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (const [lw, col] of [[5, 'rgba(60,20,50,0.22)'], [2.4, 'rgba(255,154,213,0.8)']]) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.beginPath();
+    let pen = false;
+    for (const p of proj) {
+      if (!p) { pen = false; continue; }
+      if (!pen) { ctx.moveTo(p.x, p.y); pen = true; } else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  for (let i = proj.length - 1; i >= 0; i -= 3) {
+    const p = proj[i];
+    if (p && p.x > 430 && p.x < W - 430 && p.y > 200 && p.y < H - 240) return { x: p.x, y: p.y };
   }
   return null;
 }

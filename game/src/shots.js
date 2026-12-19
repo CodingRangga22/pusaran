@@ -4,14 +4,17 @@
 //   ?shot=cover | decision | verdict | programme  [&seed=N]
 // Decision: &hidecard=1 hides the trace card; cam/yaw/pitch/dist work there too.
 // Optional tuning for the cover: &show=2&fig=1&at=0.4&cam=chase|orbit&yaw=0.6&pitch=0.2&dist=40
-// cam=frame&side=-1&lk=0.3 frames the figure's own plane; &len=2 flies the full programme.
+// cam=frame&side=-1&ox=0&oy=0 frames the figure's own plane, the aim slid ox/oy metres;
+// &len=2 flies the full programme.
 
 import { autopilotInput } from './autopilot.js';
 import { fromShow } from './display-box.js';
 import { add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
 import { updateCamera } from './camera.js';
-import { createCareer, refitsFor } from './career.js';
-import { ALL_SHOWS, PROGRAMME_LENGTHS } from './shows.js';
+import { AIRFRAMES } from './aircraft.js';
+import { MEDALS, REFITS, createCareer, refitsFor } from './career.js';
+import { FIGURES } from './figure-trace.js';
+import { ALL_SHOWS, PROGRAMME_LENGTHS, VENUES } from './shows.js';
 import { distanceToGate, stepRun } from './show-run.js';
 
 const DT = 1 / 60;
@@ -103,7 +106,11 @@ export function prepareShot(name, seed, k) {
     const cam = state.cam;
     cam.mode = 'orbit';
     cam.pos = addScaled(f.pos, dir, num('dist', 30));
-    const look = lerpVec(f.pos, c, num('lk', 0.3));
+    // ox/oy (metres, across and up the view) slide the aim so the aircraft sits off centre.
+    const base = normalize(sub(f.pos, cam.pos));
+    const bRight = normalize(cross(v3(0, 1, 0), base));
+    const bUp = cross(base, bRight);
+    const look = add(add(lerpVec(f.pos, c, num('lk', 0)), scale(bRight, num('ox', 0))), scale(bUp, num('oy', 0)));
     cam.fwd = normalize(sub(look, cam.pos));
     cam.right = normalize(cross(v3(0, 1, 0), cam.fwd));
     cam.up = cross(cam.fwd, cam.right);
@@ -139,6 +146,10 @@ export function prepareShot(name, seed, k) {
     run.callouts = [{ text: `${prev.onTheLine ? 'ON THE LINE' : prev.verdict} +${prev.points}`, sub: `${prev.name.toUpperCase()} · ${prev.verdict} ${prev.final.toFixed(1)}`, tone: 'gold', t: run.t - 1, life: 10 }];
     run.lastResultAt = -99;
   }
+  // The cover's counter strip, counted from the game's own data: a smoke trace is one
+  // scored figure in one show's standard programme.
+  const traces = ALL_SHOWS.reduce((a, s) => a + s.figures.length, 0);
+  run.strip = `${ALL_SHOWS.length} SHOWS · ${VENUES.length} VENUES · ${Object.keys(FIGURES).length} FIGURES · ${traces} SMOKE TRACES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${ALL_SHOWS.length * MEDALS.length} MEDALS`;
   k.renderFlying(run, state.scene, state.cam);
   void PROGRAMME_LENGTHS;
 }

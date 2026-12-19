@@ -56,9 +56,10 @@ export const VENUES = [
     id: 'kenari',
     name: 'PULAU KENARI',
     place: 'Island strip · turquoise lagoon · fishing village',
-    volcano: null,
-    terrain: { coast: [760, 50, 400, 30, 150], volcanoAz: null, hills: 0.55, forest: 0.2, palms: 2, town: { x: 1500, size: 0.8, harbour: false } },
-    palette: { sea: '#2a9aa0', land: '#9c9855', beach: '#f0dcae', haze: '#f3dcc2' },
+    volcano: 'GUNUNG API KENARI',
+    terrain: { coast: [760, 50, 400, 30, 150], volcanoAz: 326, hills: 0.55, forest: 0.2, palms: 2, town: { x: -1250, size: 0.8, harbour: true } },
+    // The vivid venue: saturated lagoon, green island, little haze.
+    palette: { sea: '#14b4b6', land: '#5e9e3a', beach: '#f6e2ae', haze: '#e9e2cc', mix: 0.9, clear: 0.7 },
     wind: { fromDeg: 110, kt: 10 },
     shows: [
       {
@@ -336,5 +337,6 @@ export function showLight(show) {
     const cb = [1, 3, 5].map((i) => parseInt(b.slice(i, i + 2), 16));
     return `#${ca.map((v, i) => Math.round(v + (cb[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
   };
-  return { ...L, sea: blend(L.sea, p.sea, 0.6), land: blend(L.land, p.land, 0.55), haze: blend(L.haze, p.haze, 0.35), beach: p.beach };
+  const m = p.mix ?? 0.6;
+  return { ...L, clear: p.clear ?? 0, sea: blend(L.sea, p.sea, m), land: blend(L.land, p.land, m - 0.05), haze: blend(L.haze, p.haze, 0.35), beach: p.beach };
 }

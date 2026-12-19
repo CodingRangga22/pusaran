@@ -11,6 +11,7 @@ import { scoreFigure } from './figure-score.js';
 import { createFlight, stepFlight } from './flight-model.js';
 import { approachPath, deadStickPath, gradeLanding } from './landing.js';
 import { hashSeed } from './random.js';
+import { rivalRun } from './rival.js';
 import { runInPath, turnaroundPath } from './repositioning.js';
 import { programmeFigures } from './shows.js';
 import { createFigureRecord, createSmoke, ageSmoke, laySmoke, recordSample } from './smoke-trail.js';
@@ -39,6 +40,7 @@ export function createShowRun({ show, lengthId = 'standard', planeId = 'layang',
     engineCut: false,
     ribbonsCut: [],
     figureIds: ids,
+    rival: rivalRun(show, ids),
     figIndex: 0,
     figure: first,
     phase: 'transit',
