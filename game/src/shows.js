@@ -59,7 +59,8 @@ export const VENUES = [
     volcano: 'GUNUNG API KENARI',
     terrain: { coast: [760, 50, 400, 30, 150], volcanoAz: 300, hills: 0.55, forest: 0.2, palms: 2, town: { x: -900, size: 0.9, harbour: true } },
     // The vivid venue: saturated lagoon, green island, little haze.
-    palette: { sea: '#14b4b6', land: '#3f9a2a', beach: '#f6e2ae', haze: '#e9e2cc', mix: 0.9, clear: 0.7 },
+    // deep: the channel beyond the reef, a darker blue past the turquoise shallows.
+    palette: { sea: '#12bdb5', deep: '#0b5a96', land: '#3f9a2a', beach: '#f8e4b0', haze: '#e9e2cc', mix: 0.9, clear: 0.7 },
     wind: { fromDeg: 110, kt: 10 },
     shows: [
       {
@@ -73,7 +74,7 @@ export const VENUES = [
       },
       {
         id: 'kenari-2', name: 'Reef Ribbon Cut', kind: 'RIBBON CUT', special: 'ribbon',
-        light: 'noon', crowd: 0.8,
+        light: 'afternoon', crowd: 0.8,
         wind: { fromDeg: 95, kt: 11 },
         figures: ['immelmann', 'ribbonCut', 'barrelRoll', 'doubleRoll'],
         extra: ['loop', 'invertedPass'],
@@ -321,6 +322,8 @@ export function programmeFigures(show, lengthId) {
 /** Sun, sky and haze for a show's time of day. One warm palette: amber sun, teal sea, olive land. */
 export const LIGHTS = {
   morning: { sunAz: 80, sunEl: 14, sky: ['#5a83ad', '#b4c3cf', '#f4d9b6'], haze: '#efd8bd', sea: '#3d7183', land: '#828c50', warm: 0.7 },
+  // Late afternoon: the sun low in the south-west, long warm shadows across the fields.
+  afternoon: { sunAz: 228, sunEl: 21, sky: ['#3a7cc4', '#9ccbe8', '#f4e4c2'], haze: '#eedcbd', sea: '#2a7c92', land: '#7f9a48', warm: 0.8 },
   noon: { sunAz: 200, sunEl: 50, sky: ['#4a78a8', '#9dbcd2', '#e9e0cc'], haze: '#e4dccb', sea: '#2f7386', land: '#869650', warm: 0.35 },
   evening: { sunAz: 255, sunEl: 11, sky: ['#4f6a96', '#cf9f86', '#f8c47c'], haze: '#f1c896', sea: '#3d6278', land: '#8a8248', warm: 1 },
   dusk: { sunAz: 268, sunEl: 4, sky: ['#2f3d68', '#a06c78', '#f39d5a'], haze: '#dc9a74', sea: '#2f4a62', land: '#646545', warm: 1.2 },
@@ -338,5 +341,5 @@ export function showLight(show) {
     return `#${ca.map((v, i) => Math.round(v + (cb[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
   };
   const m = p.mix ?? 0.6;
-  return { ...L, clear: p.clear ?? 0, sea: blend(L.sea, p.sea, m), land: blend(L.land, p.land, m - 0.05), haze: blend(L.haze, p.haze, 0.35), beach: p.beach };
+  return { ...L, clear: p.clear ?? 0, sea: blend(L.sea, p.sea, m), land: blend(L.land, p.land, m - 0.05), haze: blend(L.haze, p.haze, 0.35), beach: p.beach, deep: p.deep };
 }

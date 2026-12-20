@@ -19,6 +19,21 @@ import { FIGURES } from './figure-trace.js';
 import { ALL_SHOWS, PROGRAMME_LENGTHS, VENUES } from './shows.js';
 import { distanceToGate, stepRun } from './show-run.js';
 import { ribbonStrands } from './smoke-trail.js';
+import { skyFraction } from './render-world.js';
+import { PANEL_H } from './render-hud.js';
+
+// The most sky a world shot may show, as a share of the frame above the gauge strip: the
+// picture is the island seen from above and behind, the sky a narrow band over it.
+const SKY_MAX = 0.4;
+
+/** Measure the sky in this view; past SKY_MAX the shot fails. Publishes the numbers. */
+export function assertGround(state, W, H, where, limit = SKY_MAX) {
+  const m = skyFraction(projector(state.cam), state.scene, W, H, H - PANEL_H);
+  window.__prev ??= {};
+  window.__prev.sky = { pct: Math.round(m.frac * 1000) / 10, horizonY: m.horizonY };
+  if (m.frac > limit) addProblem({ text: `sky ${(m.frac * 100).toFixed(1)}%`, box: where, why: `more than ${limit * 100}% of the frame is sky`, over: 0 });
+  return m;
+}
 
 const DT = 1 / 60;
 // The pilot the shot director flies with: &l1=G flies figures with the autopilot's precise
@@ -132,7 +147,7 @@ export function prepareShot(name, seed, k) {
     const best = run.results.reduce((b, r, i) => (shaped(r) > shaped(run.results[b]) ? i : b), 0);
     state.run = run;
     assertNoTen([...run.results.flatMap((r) => [r.final, ...(r.marks ?? [])]), ...Object.values(before?.figBest ?? {})], 'debrief');
-    k.drawDebrief(ctx, W, H, run, { pick: pickId !== null ? Number(pickId) : best, before }, [], career);
+    k.drawDebrief(ctx, W, H, run, { pick: pickId !== null ? Number(pickId) : best, before }, [], career, state.scene);
     return;
   }
 
@@ -321,6 +336,7 @@ export function prepareShot(name, seed, k) {
   // &hero=K: the aircraft drawn K times its usual size, so it reads with the whole figure in frame.
   if (q.has('hero')) run.hero = num('hero', 1);
   k.renderFlying(run, state.scene, state.cam);
+  assertGround(state, W, H, 'cover');
   assertGateSpeed(run);
   assertNoTen([...(live ? [live.final, ...live.marks] : []), ...(shown ? [shown.final] : [])], 'cover');
   // The tail's screen position, for the smoke-pixel check (tools/smoke-check.py).

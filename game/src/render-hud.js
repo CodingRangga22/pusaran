@@ -188,70 +188,65 @@ function ruleBand(ctx, W, y, h) {
 }
 
 /**
- * Where every HUD block sits. With `run.ruleBand` the heading ribbon tucks up, the rule band
- * takes the row under it, both columns move down and the box map gives up 30 px.
+ * Where every HUD block sits. Two narrow columns (COL_W, about 14% of the frame each) so
+ * the world fills the middle: left the programme, rival and discipline; right the judges
+ * and fuel / smoke oil. With `run.ruleBand` the heading ribbon tucks up, the rule band takes
+ * the row under it and both columns move down.
  */
+export const COL_W = 172;
+const COL_X = 8;
+const ROW_H = 22;
+const JUDGES_H = 94;
+const RES_H = 98;
 function hudLayout(run, W, H) {
   const band = Boolean(run.ruleBand);
   const top = band ? 80 : 0;
-  const colW = 268, rx = W - colW - 12;
-  const oh = 30 + run.figureIds.length * 26 + 34;
-  const rh = 96 + PARTS.length * 22 - 4;
-  const mapH = band ? 100 : 130;
-  const ry = 108 + top + oh + 8;
+  const colW = COL_W, lx = COL_X, rx = W - COL_W - COL_X;
+  const oh = 26 + run.figureIds.length * ROW_H + 26;
+  const progY = 12 + top;
+  const ry = progY + oh + 8;
   const dy = ry + (run.rival ? RIVAL_H + 8 : 0);
-  const res = 96 + top;
   return {
-    band, top, colW, rx, oh, rh, mapH,
+    band, top, colW, lx, rx, oh,
     ribbonY: band ? 4 : 8, bandY: 48, bandH: 38,
-    showY: 12 + top, objY: 108 + top, rivalY: ry, discY: dy, radioY: Math.max(dy + DISC_H + 8, H - PANEL_H - 100),
-    judgesY: 12 + top, resY: res, mapY: res + rh + 8, windY: res + rh + 16 + mapH, nextY: res + rh + 90 + mapH,
+    progY, rivalY: ry, discY: dy, radioY: dy + DISC_H + 8,
+    judgesY: 12 + top, resY: 12 + top + JUDGES_H + 8,
+    // The speed and altitude tapes stand just inside the columns, over the world.
+    speedX: lx + colW + 14, altX: W - (lx + colW + 14) - 84,
   };
 }
 
 // ---------------------------------------------------------------- columns
 
-function showCard(ctx, run, x, y, w) {
-  const s = run.show;
-  panelBox(ctx, x, y, w, 88, null, 'show card');
-  text(ctx, `SHOW ${s.inVenue + 1} OF ${s.venue.shows.length} · ${s.kind}`, x + 10, y + 17, 17, GOLD);
-  text(ctx, `${run.figureIds.length} FIGURES · ${s.name.toUpperCase()}`, x + 10, y + 40, 14, PAPER);
-  text(ctx, `${s.venue.name} · WIND ${s.wind.kt} KT ${String(s.wind.fromDeg).padStart(3, '0')}°`, x + 10, y + 60, 13, '#cfd9e0');
-  const done = run.results.length;
-  text(ctx, `FIGURE ${Math.min(done + 1, run.figureIds.length)} OF ${run.figureIds.length} · SCORED ${done}/${run.figureIds.length}`, x + 10, y + 78, 13, '#9fe3b0');
-}
-
+/** The show and its programme in one panel: a tick and the credits earned per figure. */
 function objectives(ctx, run, x, y, w) {
   const n = run.figureIds.length;
-  const rowH = 26;
-  const h = 30 + n * rowH + 34;
-  panelBox(ctx, x, y, w, h, 'PROGRAMME · FIGURES');
+  const h = 26 + n * ROW_H + 26;
+  const s = run.show;
+  panelBox(ctx, x, y, w, h, `SHOW ${s.inVenue + 1}/${s.venue.shows.length} · ${s.kind}`, 'programme');
   run.figureIds.forEach((id, i) => {
-    const yy = y + 36 + i * rowH;
+    const yy = y + 36 + i * ROW_H;
     const r = run.results[i];
     const current = i === run.figIndex && !run.done;
-    if (current) { ctx.fillStyle = 'rgba(255,194,61,0.18)'; ctx.fillRect(x + 2, yy - 12, w - 4, rowH - 2); }
+    if (current) { ctx.fillStyle = 'rgba(255,194,61,0.2)'; ctx.fillRect(x + 2, yy - 10, w - 4, ROW_H - 2); }
     ctx.strokeStyle = r ? (r.voided || r.missed ? '#ff6b5b' : '#7be08f') : current ? GOLD : 'rgba(255,255,255,0.5)';
     ctx.lineWidth = 2;
-    ctx.strokeRect(x + 9, yy - 8, 16, 16);
-    if (r && !r.voided && !r.missed) { ctx.beginPath(); ctx.moveTo(x + 12, yy); ctx.lineTo(x + 16, yy + 5); ctx.lineTo(x + 23, yy - 6); ctx.stroke(); }
-    if (r && (r.voided || r.missed)) { ctx.beginPath(); ctx.moveTo(x + 12, yy - 5); ctx.lineTo(x + 22, yy + 5); ctx.moveTo(x + 22, yy - 5); ctx.lineTo(x + 12, yy + 5); ctx.stroke(); }
+    ctx.strokeRect(x + 7, yy - 7, 14, 14);
+    if (r && !r.voided && !r.missed) { ctx.beginPath(); ctx.moveTo(x + 10, yy); ctx.lineTo(x + 13.5, yy + 4); ctx.lineTo(x + 19, yy - 5); ctx.stroke(); }
+    if (r && (r.voided || r.missed)) { ctx.beginPath(); ctx.moveTo(x + 10, yy - 4); ctx.lineTo(x + 18, yy + 4); ctx.moveTo(x + 18, yy - 4); ctx.lineTo(x + 10, yy + 4); ctx.stroke(); }
+    // The credits column first, so the name knows where it has to stop.
+    const tag = r ? `+${r.points}` : current && run.phase === 'figure' ? 'NOW' : current ? 'NEXT' : `K${kOf(run, i)}`;
+    ctx.font = `bold 13px ${FONT}`;
+    const tw = ctx.measureText(tag).width;
+    registerBox(`credits ${i}`, x + w - 8 - tw - 2, yy - 8, tw + 4, 16);
+    if (r) text(ctx, tag, x + w - 8, yy, 13, r.points > 0 ? GOLD : '#ff8a7a', 'right');
+    else text(ctx, tag, x + w - 8, yy, current ? 12 : 12, current ? GOLD : '#8fa2ad', 'right');
     const name = (r?.name ?? (current && run.figure ? run.figure.name : nameOf(run, i))).toUpperCase();
-    text(ctx, name, x + 33, yy, 15, current ? PAPER : r ? '#dfe8ee' : '#aab6bf');
-    if (r) text(ctx, `+${r.points} CR`, x + w - 10, yy, 15, r.points > 0 ? GOLD : '#ff8a7a', 'right');
-    else if (current && run.phase === 'figure') text(ctx, 'SCORING', x + w - 10, yy, 13, GOLD, 'right');
-    else if (current && run.phase === 'transit') text(ctx, `NEXT · K${kOf(run, i)}`, x + w - 10, yy, 13, GOLD, 'right');
-    else text(ctx, `K${kOf(run, i)}`, x + w - 10, yy, 14, '#8fa2ad', 'right');
+    text(ctx, name, x + 27, yy, 13, current ? PAPER : r ? '#dfe8ee' : '#aab6bf');
   });
   const total = run.results.reduce((a, r) => a + r.points, 0);
   const good = run.results.filter((r) => !r.voided && !r.missed && r.final >= 5).length;
-  // The sequence bonus as its own badge at the right, inside the panel.
-  const bw = 92, bx = x + w - bw - 8, by = y + h - 26;
-  ctx.fillStyle = run.sequenceBonus ? 'rgba(111,211,138,0.22)' : 'rgba(255,90,72,0.2)';
-  ctx.fillRect(bx, by, bw, 20);
-  registerBox('seq badge', bx, by, bw, 20);
-  text(ctx, run.sequenceBonus ? 'SEQ BONUS' : 'SEQ LOST', bx + bw / 2, by + 10.5, 12, run.sequenceBonus ? '#9fe3b0' : '#ff9c8f', 'center');
-  text(ctx, `GOALS ${good}/${n} · ${total} PTS`, x + 10, y + h - 15, 14, '#9fe3b0');
+  text(ctx, `GOALS ${good}/${n} · ${total} CR`, x + 8, y + h - 13, 13, '#9fe3b0');
   return h;
 }
 
@@ -260,112 +255,73 @@ export function setFigureTable(table) { FIG = table; }
 const nameOf = (run, i) => FIG?.[run.figureIds[i]]?.name ?? run.figureIds[i];
 const kOf = (run, i) => FIG?.[run.figureIds[i]]?.k ?? '';
 
+/** Five judges' marks in a row, the score they make under them. */
 function judgesRow(ctx, run, x, y, w) {
   // Mid-figure the judges mark the trace so far; otherwise the last figure flown.
   const live = run.phase === 'figure' && run.live;
-  panelBox(ctx, x, y, w, 76, live ? 'JUDGES · THIS FIGURE SO FAR' : 'JUDGES · LAST FIGURE');
+  panelBox(ctx, x, y, w, JUDGES_H, live ? 'JUDGES · SO FAR' : 'JUDGES · LAST', 'judges');
   const last = live || run.results[run.results.length - 1];
-  const cw = (w - 20) / 6;
+  const cw = (w - 12) / 5;
   JUDGE_NAMES.forEach((name, i) => {
-    const xx = x + 10 + i * cw;
+    const xx = x + 6 + i * cw;
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
-    ctx.fillRect(xx, y + 28, cw - 6, 42);
-    text(ctx, name, xx + (cw - 6) / 2, y + 37, 11, '#9fb0ba', 'center');
-    text(ctx, last ? last.marks[i].toFixed(1) : '–', xx + (cw - 6) / 2, y + 57, 19, PAPER, 'center');
+    ctx.fillRect(xx + 1, y + 26, cw - 2, 36);
+    text(ctx, name, xx + cw / 2, y + 34, 9, '#9fb0ba', 'center');
+    text(ctx, last ? last.marks[i].toFixed(1) : '–', xx + cw / 2, y + 51, 15, PAPER, 'center');
   });
-  const xx = x + 10 + 5 * cw;
   ctx.fillStyle = 'rgba(255,194,61,0.25)';
-  ctx.fillRect(xx, y + 28, cw - 6, 42);
-  text(ctx, 'SCORE', xx + (cw - 6) / 2, y + 37, 11, GOLD, 'center');
-  text(ctx, last ? last.final.toFixed(1) : '–', xx + (cw - 6) / 2, y + 57, 19, GOLD, 'center');
+  ctx.fillRect(x + 6, y + 66, w - 12, 22);
+  text(ctx, 'SCORE', x + 12, y + 77.5, 12, GOLD);
+  text(ctx, last ? last.final.toFixed(1) : '–', x + w - 12, y + 77.5, 19, GOLD, 'right');
 }
 
+/** Fuel and smoke oil, the two tanks a show is flown on, and the weakest part of the airframe. */
 function resources(ctx, run, x, y, w) {
-  const h = 96 + PARTS.length * 22 - 4;
-  panelBox(ctx, x, y, w, h, 'FUEL · SMOKE OIL · AIRFRAME');
+  panelBox(ctx, x, y, w, RES_H, 'FUEL · SMOKE OIL', 'tanks');
   const fuel = fuelFraction(run.use), oil = oilFraction(run.use);
-  text(ctx, `FUEL ${Math.round(fuel * 100)}%`, x + 10, y + 36, 15, PAPER);
-  text(ctx, `BINGO ${Math.round(BINGO_FRACTION * 100)}%`, x + w - 10, y + 36, 12, '#ff9c8f', 'right');
-  bar(ctx, x + 10, y + 46, w - 20, 7, fuel, fuel <= BINGO_FRACTION ? '#ff5a48' : '#6fd38a');
-  ctx.fillStyle = '#ff5a48'; ctx.fillRect(x + 10 + (w - 20) * BINGO_FRACTION, y + 43, 2, 13);
-  text(ctx, `SMOKE OIL ${Math.round(oil * 100)}%`, x + 10, y + 64, 15, PAPER);
-  text(ctx, `${Math.round(smokeSecondsLeft(run.use))} S LEFT`, x + w - 10, y + 64, 12, '#bfe6ff', 'right');
-  bar(ctx, x + 10, y + 74, w - 20, 7, oil, oil < 0.25 ? '#ffb13b' : '#9fd8ff');
-  PARTS.forEach((p, i) => {
-    const hv = run.damage.health[p.id];
-    const yy = y + 96 + i * 22;
-    text(ctx, p.label, x + 10, yy, 13, '#dfe8ee');
-    bar(ctx, x + 100, yy - 5, w - 160, 10, hv, hv > 0.75 ? '#6fd38a' : hv > 0.5 ? '#ffc23d' : '#ff5a48');
-    text(ctx, `${Math.round(hv * 100)}%`, x + w - 10, yy, 13, PAPER, 'right');
-  });
-  return h;
+  text(ctx, `FUEL ${Math.round(fuel * 100)}%`, x + 8, y + 34, 14, PAPER);
+  text(ctx, `BINGO ${Math.round(BINGO_FRACTION * 100)}`, x + w - 8, y + 34, 11, '#ff9c8f', 'right');
+  bar(ctx, x + 8, y + 43, w - 16, 6, fuel, fuel <= BINGO_FRACTION ? '#ff5a48' : '#6fd38a');
+  ctx.fillStyle = '#ff5a48'; ctx.fillRect(x + 8 + (w - 16) * BINGO_FRACTION, y + 40, 2, 12);
+  text(ctx, `SMOKE OIL ${Math.round(oil * 100)}%`, x + 8, y + 60, 14, PAPER);
+  text(ctx, `${Math.round(smokeSecondsLeft(run.use))} S`, x + w - 8, y + 60, 11, '#bfe6ff', 'right');
+  bar(ctx, x + 8, y + 69, w - 16, 6, oil, oil < 0.25 ? '#ffb13b' : '#9fd8ff');
+  let worst = PARTS[0];
+  for (const p of PARTS) if (run.damage.health[p.id] < run.damage.health[worst.id]) worst = p;
+  const hv = run.damage.health[worst.id];
+  text(ctx, hv > 0.995 ? 'AIRFRAME' : worst.label, x + 8, y + 87, 11, '#dfe8ee');
+  bar(ctx, x + 80, y + 83, w - 124, 7, hv, hv > 0.75 ? '#6fd38a' : hv > 0.5 ? '#ffc23d' : '#ff5a48');
+  text(ctx, `${Math.round(hv * 100)}%`, x + w - 8, y + 87, 11, PAPER, 'right');
 }
 
-function boxMap(ctx, run, x, y, w, h) {
-  panelBox(ctx, x, y, w, h, 'BOX MAP · TOP VIEW');
-  const mx = x + 10, my = y + 28, mw = w - 20, mh = h - 36;
-  const uMin = -1100, uMax = 1100, wMin = -320, wMax = 720;
-  const X = (u) => mx + ((u - uMin) / (uMax - uMin)) * mw;
-  const Y = (wv) => my + mh - ((wv - wMin) / (wMax - wMin)) * mh;
-  ctx.fillStyle = 'rgba(70,110,140,0.55)';
-  ctx.fillRect(mx, my, mw, Y(560) - my);
-  ctx.fillStyle = 'rgba(110,130,80,0.35)';
-  ctx.fillRect(mx, Y(560), mw, my + mh - Y(560));
-  ctx.fillStyle = '#5a5e60';
-  ctx.fillRect(X(-RUNWAY.halfLength), Y(RUNWAY.halfWidth), X(RUNWAY.halfLength) - X(-RUNWAY.halfLength), Math.max(3, Y(-RUNWAY.halfWidth) - Y(RUNWAY.halfWidth)));
-  ctx.strokeStyle = '#f26b1d'; ctx.lineWidth = 1.5;
-  ctx.strokeRect(X(BOX.uMin), Y(BOX.wMax), X(BOX.uMax) - X(BOX.uMin), Y(BOX.wMin) - Y(BOX.wMax));
-  ctx.strokeStyle = '#ff5a48'; ctx.setLineDash([5, 3]);
-  ctx.beginPath(); ctx.moveTo(mx, Y(-260)); ctx.lineTo(mx + mw, Y(-260)); ctx.stroke();
-  ctx.setLineDash([]);
-  text(ctx, 'CROWD', mx + 4, Y(-260) + 9, 10, '#ff9c8f');
-  ctx.strokeStyle = 'rgba(238,240,242,0.6)'; ctx.setLineDash([2, 3]);
-  ctx.beginPath(); ctx.moveTo(mx, Y(0)); ctx.lineTo(mx + mw, Y(0)); ctx.stroke();
-  ctx.setLineDash([]);
-  // The smoke painted so far, then the next gate and the aircraft.
-  ctx.fillStyle = 'rgba(238,240,242,0.75)';
-  const puffs = run.smoke.puffs;
-  for (let i = 0; i < puffs.length; i += 4) {
-    const s = toShow(puffs[i]);
-    ctx.fillRect(X(s.u) - 0.8, Y(s.w) - 0.8, 1.6, 1.6);
-  }
-  if (run.figure && run.phase === 'transit') {
-    const g = run.figure.gate;
-    ctx.strokeStyle = GOLD; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(X(g.u), Y(g.w), 4, 0, Math.PI * 2); ctx.stroke();
-  }
-  const s = toShow(run.flight.pos);
-  const hd = Math.atan2(run.flight.fwd.z, run.flight.fwd.x);
-  const ax = clamp(X(s.u), mx + 4, mx + mw - 4), ay = clamp(Y(s.w), my + 4, my + mh - 4);
-  ctx.save();
-  ctx.translate(ax, ay);
-  ctx.rotate(-hd);
-  ctx.fillStyle = GOLD;
-  ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(-6, -5); ctx.lineTo(-3, 0); ctx.lineTo(-6, 5); ctx.closePath(); ctx.fill();
-  ctx.restore();
-}
-
-function windBlock(ctx, run, x, y, w) {
-  panelBox(ctx, x, y, w, 66, null, 'wind block');
+/**
+ * Wind, crab, g and the stall margin on a tag along the top of the gauge strip (the right
+ * twin of the panel-lights tag), so the columns stay narrow.
+ */
+export const WIND_TAG = { w: 360, h: 22 };
+function windTag(ctx, run, W, y) {
+  const { w, h } = WIND_TAG;
+  const x = W - w - 8, ty = y - h;
+  ctx.fillStyle = 'rgba(26,18,12,0.88)';
+  ctx.fillRect(x, ty, w, h);
+  ctx.strokeStyle = 'rgba(255,214,140,0.35)'; ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, ty + 0.5, w - 1, h - 1);
+  registerBox('wind tag', x, ty, w, h);
   const wv = run.windVec;
   const kt = length(wv) * MS_TO_KT;
   const from = (headingOf(wv) + 180) % 360;
   const crab = crabAngle(run.flight.fwd, run.flight.vel);
-  // Arrow showing where the wind blows, in the map's frame (east right, north up).
-  const ax = x + 30, ay = y + 33;
   ctx.save();
-  ctx.translate(ax, ay);
+  ctx.translate(x + 16, ty + h / 2);
   ctx.rotate(-Math.atan2(wv.z, wv.x));
-  ctx.strokeStyle = '#bfe6ff'; ctx.fillStyle = '#bfe6ff'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(10, 0); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(15, 0); ctx.lineTo(6, -6); ctx.lineTo(6, 6); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#bfe6ff'; ctx.fillStyle = '#bfe6ff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(-8, 0); ctx.lineTo(5, 0); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(3, -4); ctx.lineTo(3, 4); ctx.closePath(); ctx.fill();
   ctx.restore();
-  text(ctx, `WIND ${Math.round(kt)} KT ${String(Math.round(from)).padStart(3, '0')}°`, x + 56, y + 20, 15, PAPER);
-  text(ctx, `CRAB ${crab >= 0 ? 'R' : 'L'} ${Math.abs(crab).toFixed(0)}°`, x + 56, y + 42, 14, '#bfe6ff');
+  text(ctx, `WIND ${Math.round(kt)} KT ${String(Math.round(from)).padStart(3, '0')}° · CRAB ${crab >= 0 ? 'R' : 'L'}${Math.abs(crab).toFixed(0)}°`, x + 30, ty + h / 2 + 1, 12, PAPER);
   const sm = stallMargin(run.flight);
-  text(ctx, 'STALL MARGIN', x + 150, y + 42, 11, '#9fb0ba');
-  bar(ctx, x + 150, y + 51, w - 160, 8, sm, sm > 0.35 ? '#6fd38a' : sm > 0.15 ? '#ffc23d' : '#ff5a48');
-  text(ctx, `G ${run.flight.gLoad.toFixed(1)}`, x + w - 10, y + 20, 15, run.flight.gLoad > 5.2 ? '#ff8a7a' : PAPER, 'right');
+  text(ctx, 'STALL', x + 236, ty + h / 2 + 1, 10, '#9fb0ba');
+  bar(ctx, x + 270, ty + 7, w - 280, 8, sm, sm > 0.35 ? '#6fd38a' : sm > 0.15 ? '#ffc23d' : '#ff5a48');
 }
 
 // ---------------------------------------------------------------- centre
@@ -431,9 +387,9 @@ function decisionBox(ctx, run, W, H) {
   return { x, y, w, h, buttons };
 }
 
-export const RIVAL_H = 64;
-const DISC_H = 62;
-const NEXT_H = 66;
+export const RIVAL_H = 58;
+const DISC_H = 58;
+const RADIO_H = 74;
 
 /**
  * THROTTLE & TURN DISCIPLINE: the live percentage for the figure being flown (the last
@@ -445,35 +401,22 @@ function disciplineBox(ctx, run, x, y, w) {
   const live = run.phase === 'figure' && run.disc;
   const last = [...run.results].reverse().find((r) => r.discipline)?.discipline;
   const pct = live ? run.disc.pct : last?.pct;
-  text(ctx, 'THROTTLE & TURN DISCIPLINE', x + 10, y + 12, 11, GOLD, 'left', 'bold');
+  text(ctx, 'THROTTLE & TURN DISCIPLINE', x + 7, y + 11, 10, GOLD, 'left', 'bold');
   if (pct != null) {
     const g = disciplineGrade(pct);
     const col = g.grade === 'A' ? '#6fd38a' : g.grade === 'B' ? '#bfe6ff' : g.grade === 'C' ? '#ffc23d' : '#ff8a7a';
-    text(ctx, `${pct}%`, x + 10, y + 33, 22, PAPER, 'left', 'bold');
-    ctx.fillStyle = col; ctx.fillRect(x + 78, y + 22, 24, 22);
-    text(ctx, g.grade, x + 90, y + 33, 16, '#111', 'center', 'bold');
-    text(ctx, `PAY ×${g.mult.toFixed(1)}`, x + 112, y + 33, 15, col, 'left', 'bold');
-    text(ctx, live ? 'LIVE' : 'LAST FIGURE', x + w - 10, y + 33, 11, '#9fb0ba', 'right');
+    text(ctx, `${pct}%`, x + 7, y + 31, 20, PAPER, 'left', 'bold');
+    ctx.fillStyle = col; ctx.fillRect(x + 62, y + 21, 22, 20);
+    text(ctx, g.grade, x + 73, y + 31.5, 15, '#111', 'center', 'bold');
+    text(ctx, `×${g.mult.toFixed(1)}`, x + 90, y + 31, 15, col, 'left', 'bold');
+    text(ctx, live ? 'LIVE' : 'LAST', x + w - 7, y + 31, 10, '#9fb0ba', 'right');
   } else {
-    text(ctx, 'HOLD POWER AND BANK STEADY', x + 10, y + 33, 13, '#b8c4cc');
+    text(ctx, 'HOLD POWER AND BANK', x + 7, y + 31, 12, '#b8c4cc');
   }
   const status = [run.engineCut ? 'ENGINE OFF' : '', f.flaps > 0 ? 'FLAPS' : '', run.trimOn && !run.engineCut ? 'TRIM' : ''].filter(Boolean).join(' · ');
-  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, x + 10, y + 53, 12, PAPER);
-  bar(ctx, x + 70, y + 49, 90, 7, f.throttle, '#ffc23d');
-  text(ctx, status || `${Math.round(hudReadings(run).rpm / 10) * 10} RPM`, x + w - 10, y + 53, 12, status ? '#bfe6ff' : '#b8c4cc', 'right');
-}
-
-/** The next gate to fly and the hard deck, in the right column. */
-function nextGateBox(ctx, run, x, y, w, next) {
-  panelBox(ctx, x, y, w, NEXT_H, null, 'next gate');
-  const deck = Math.round(BOX.hardDeck * M_TO_FT);
-  if (next) {
-    text(ctx, `NEXT GATE ${next.n}/${next.of} · ${next.name}`, x + 10, y + 16, 14, GOLD);
-    text(ctx, `${next.kt[0]}–${next.kt[1]} KT · ${next.ft[0]}–${next.ft[1]} FT`, x + 10, y + 36, 14, PAPER);
-  } else {
-    text(ctx, run.phase === 'approach' ? 'LANDING' : 'LAST FIGURE · THEN LAND', x + 10, y + 16, 14, GOLD);
-  }
-  text(ctx, `HARD DECK ${deck} FT`, x + 10, y + 55, 12, '#ff8a7a');
+  text(ctx, `THR ${Math.round(f.throttle * 100)}%`, x + 7, y + 49, 11, PAPER);
+  bar(ctx, x + 60, y + 45, 50, 7, f.throttle, '#ffc23d');
+  text(ctx, status || `${Math.round(hudReadings(run).rpm / 10) * 10} RPM`, x + w - 7, y + 49, 11, status ? '#bfe6ff' : '#b8c4cc', 'right');
 }
 
 /** The rival display pilot: portrait, name and the live gap after the figures flown so far. */
@@ -482,8 +425,11 @@ function rivalBox(ctx, run, x, y, w) {
   const g = rivalGap(run);
   if (!rv || !g) return 0;
   panelBox(ctx, x, y, w, RIVAL_H, null, 'rival');
-  const px = x + 34, py = y + RIVAL_H / 2;
+  const R = 20, px = x + 26, py = y + RIVAL_H / 2;
   ctx.save();
+  ctx.translate(px, py);
+  ctx.scale(R / 26, R / 26);
+  ctx.translate(-px, -py);
   ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = '#3b2a3e'; ctx.fillRect(px - 26, py - 26, 52, 52);
   // Shoulders in a flying suit with the team scarf, face, leather helmet, goggles up.
@@ -498,22 +444,23 @@ function rivalBox(ctx, run, x, y, w) {
   ctx.fillStyle = '#1b1410'; ctx.fillRect(px - 5, py + 1, 2, 2); ctx.fillRect(px + 3, py + 1, 2, 2);
   ctx.restore();
   ctx.strokeStyle = rv.scarf; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(px, py, 26, 0, Math.PI * 2); ctx.stroke();
-  const tx = x + 68;
-  text(ctx, `RIVAL · ${rv.full}`, tx, y + 15, 13, '#ff9ad5');
+  ctx.beginPath(); ctx.arc(px, py, R, 0, Math.PI * 2); ctx.stroke();
+  const tx = x + 52;
+  text(ctx, `RIVAL · ${rv.name}`, tx, y + 12, 12, '#ff9ad5');
   const tone = g.n === 0 ? PAPER : g.gap > 0 ? '#9fe3b0' : g.gap < 0 ? '#ff9c8f' : GOLD;
-  text(ctx, g.line, tx, y + 35, 15, tone);
+  const gapLine = g.n === 0 ? `BEST ${rv.total}` : g.gap > 0 ? `AHEAD +${g.gap}` : g.gap < 0 ? `BEHIND −${-g.gap}` : 'LEVEL';
+  text(ctx, gapLine, tx, y + 30, 15, tone);
   const rf = run.figure && (run.phase === 'figure' || run.phase === 'transit') ? rv.figures[run.figIndex] : null;
   if (rf) {
     // The ghost's own label: a dashed blue swatch, the rival's mark for this figure.
     ctx.save();
-    ctx.setLineDash([7, 5]); ctx.strokeStyle = 'rgba(120,170,255,0.95)'; ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(tx, y + 53); ctx.lineTo(tx + 22, y + 53); ctx.stroke();
+    ctx.setLineDash([6, 4]); ctx.strokeStyle = 'rgba(120,170,255,0.95)'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(tx, y + 47); ctx.lineTo(tx + 18, y + 47); ctx.stroke();
     ctx.restore();
     // run.rivalNoMark (cover): name the line without the rival's mark.
-    text(ctx, run.rivalNoMark ? `${rv.name}'S BEST LINE · DASHED` : `${rv.name}'S BEST ${rf.final.toFixed(1)} · DASHED LINE`, tx + 28, y + 53, 12, '#9cc2ff');
+    text(ctx, run.rivalNoMark ? 'BEST LINE' : `BEST ${rf.final.toFixed(1)}`, tx + 23, y + 47, 11, '#9cc2ff');
   } else {
-    text(ctx, `BEST RUN ${rv.total} PTS`, tx, y + 53, 11, '#b8c4cc', 'left', 'bold');
+    text(ctx, `BEST RUN ${rv.total}`, tx, y + 47, 11, '#b8c4cc', 'left', 'bold');
   }
   return RIVAL_H;
 }
@@ -521,9 +468,11 @@ function rivalBox(ctx, run, x, y, w) {
 function radioBox(ctx, run, x, y, w) {
   const r = run.radio;
   if (!r || run.t - r.t > 9) return;
-  panelBox(ctx, x, y, w, 70, null, 'radio');
+  panelBox(ctx, x, y, w, RADIO_H, null, 'radio');
   // Portrait: the air boss in her headset.
-  const px = x + 36, py = y + 35;
+  const px = x + 22, py = y + 24;
+  ctx.save();
+  ctx.translate(px, py); ctx.scale(0.62, 0.62); ctx.translate(-px, -py);
   ctx.fillStyle = '#2d4a5e'; ctx.beginPath(); ctx.arc(px, py, 27, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#c98e64'; ctx.beginPath(); ctx.ellipse(px, py + 3, 13, 16, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = '#1d1712'; ctx.beginPath(); ctx.ellipse(px, py - 9, 15, 10, 0, Math.PI, Math.PI * 2); ctx.fill();
@@ -533,8 +482,9 @@ function radioBox(ctx, run, x, y, w) {
   ctx.fillStyle = '#e9e4d8'; ctx.fillRect(px - 20, py - 4, 6, 10); ctx.fillRect(px + 14, py - 4, 6, 10);
   ctx.strokeStyle = '#e9e4d8'; ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(px - 16, py + 6); ctx.quadraticCurveTo(px - 12, py + 18, px - 3, py + 16); ctx.stroke();
-  text(ctx, r.who, x + 72, y + 17, 13, GOLD);
-  wrap(ctx, `“${r.line}”`, x + 72, y + 38, w - 82, 15, 2);
+  ctx.restore();
+  text(ctx, r.who, x + 44, y + 16, 11, GOLD);
+  wrap(ctx, `“${r.line}”`, x + 8, y + 44, w - 16, 11, 3);
 }
 
 function wrap(ctx, s, x, y, w, size, maxLines) {
@@ -602,7 +552,7 @@ export function drawTraceOverlay(ctx, res, x, y, w, h) {
 }
 
 /** World-pinned label with a leader line. */
-export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, banner = null, placed = [], avoid = []) {
+export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, banner = null, placed = [], avoid = [], lanes = { side: 292, tapes: 420 }) {
   if (!at) return;
   ctx.font = `bold 15px ${FONT}`;
   const w = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 16;
@@ -611,7 +561,7 @@ export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, ban
   // and never under the callout banner (it drops below the banner instead).
   const xFor = (yy, want = at.x) => {
     const nearTapes = yy - h < 570 && yy > 180;
-    return clamp(want, (nearTapes ? 420 : 292) + w / 2, W - (nearTapes ? 414 : 292) - w / 2);
+    return clamp(want, (nearTapes ? lanes.tapes : lanes.side) + w / 2, W - (nearTapes ? lanes.tapes : lanes.side) - w / 2);
   };
   const overlaps = (xx, yy, r) => xx - w / 2 < r.x + r.w + 6 && xx + w / 2 > r.x - 6 && yy - h < r.y + r.h + 6 && yy > r.y - 6;
   const underBanner = (yy) => banner && yy - h < banner.y + banner.h + 4 && yy > banner.y - 4;
@@ -656,94 +606,95 @@ export function pinLabel(ctx, at, lines, color = GOLD, W = ctx.canvas.width, ban
 /** The HUD's panels as rectangles (the same layout drawHud uses), for clipping the smoke. */
 export function hudPanels(run, W, H) {
   const L = hudLayout(run, W, H);
-  const { colW, rx, oh, rh, mapH } = L;
+  const { colW, lx, rx, oh } = L;
+  if (run.hudMin) {
+    return [{ x: W / 2 - 210, y: L.ribbonY, w: 420, h: 40 }, { x: W / 2 - 38, y: 46, w: 76, h: 34 },
+      { x: L.speedX - 6, y: 186, w: 98, h: 326 }, { x: L.altX - 8, y: 186, w: 98, h: 326 }, { x: 0, y: H - PANEL_H, w: W, h: PANEL_H }];
+  }
   const rects = [
-    { x: 12, y: L.showY, w: colW, h: 88 }, { x: 12, y: L.objY, w: colW, h: oh },
-    { x: rx, y: L.judgesY, w: colW, h: 76 }, { x: rx, y: L.resY, w: colW, h: rh }, { x: rx, y: L.mapY, w: colW, h: mapH }, { x: rx, y: L.windY, w: colW, h: 66 },
+    { x: lx, y: L.progY, w: colW, h: oh },
+    { x: rx, y: L.judgesY, w: colW, h: JUDGES_H }, { x: rx, y: L.resY, w: colW, h: RES_H },
     { x: W / 2 - 210, y: L.ribbonY, w: 420, h: 40 }, { x: W / 2 - 38, y: L.band ? L.ribbonY + 3 : 46, w: 76, h: 34 },
-    { x: 312, y: 186, w: 98, h: 326 }, { x: W - 404, y: 186, w: 98, h: 326 }, { x: W - 396, y: 522, w: 84, h: 26 },
-    { x: 0, y: H - PANEL_H, w: W, h: PANEL_H },
+    { x: L.speedX - 6, y: 186, w: 98, h: 326 }, { x: L.altX - 8, y: 186, w: 98, h: 326 }, { x: L.altX, y: 522, w: 84, h: 26 },
+    { x: 0, y: H - PANEL_H, w: W, h: PANEL_H }, { x: W - WIND_TAG.w - 8, y: H - PANEL_H - WIND_TAG.h, w: WIND_TAG.w, h: WIND_TAG.h },
   ];
   if (L.band) rects.push({ x: 0, y: L.bandY, w: W, h: L.bandH });
   const ban = calloutBanner(run, W);
   if (ban) rects.push({ x: ban.x, y: ban.y, w: ban.w, h: ban.h });
-  if (run.rival) rects.push({ x: 12, y: L.rivalY, w: colW, h: RIVAL_H });
-  rects.push({ x: 12, y: L.discY, w: colW, h: DISC_H }, { x: rx, y: L.nextY, w: colW, h: NEXT_H });
-  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: 12, y: L.radioY, w: colW, h: 70 });
+  if (run.rival) rects.push({ x: lx, y: L.rivalY, w: colW, h: RIVAL_H });
+  rects.push({ x: lx, y: L.discY, w: colW, h: DISC_H });
+  if (run.radio && run.t - run.radio.t <= 9) rects.push({ x: lx, y: L.radioY, w: colW, h: RADIO_H });
   return rects;
 }
 
 /** The whole flying HUD. `view` = {pins: [...]} from the world pass. */
 export function drawHud(ctx, run, W, H, view) {
-  const f = run.flight;
   const r = hudReadings(run);
   const gate = run.figure && run.phase === 'transit' ? run.figure.gate : null;
   const card = verdictCardVisible(run) ? { x0: W / 2 - 160, x1: W / 2 + 160, y0: 186, y1: 376 } : null;
   const banner = calloutBanner(run, W);
   const placed = [];
+  const L = hudLayout(run, W, H);
   // The rival's ghost line is labelled in the rival panel; a leader runs from there to the
   // line, drawn before the tapes so it passes behind them.
   // A ghost point hidden under the decision box gets no leader.
   const under = run.decision && view.ghostAt && Math.abs(view.ghostAt.x - W / 2) < 244 && view.ghostAt.y > H - PANEL_H - 168;
-  if (view.ghostAt && run.rival && !under) {
-    const ly = hudLayout(run, W, H).rivalY + 53;
+  if (view.ghostAt && run.rival && !under && !run.hudMin) {
+    const lx0 = L.lx + L.colW, ly = L.rivalY + 47;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.strokeStyle = 'rgba(10,24,52,0.6)'; ctx.lineWidth = 4;
-    ctx.beginPath(); ctx.moveTo(280, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(lx0, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
     ctx.strokeStyle = '#9cc2ff'; ctx.lineWidth = 1.6;
-    ctx.beginPath(); ctx.moveTo(280, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(lx0, ly); ctx.lineTo(view.ghostAt.x, view.ghostAt.y); ctx.stroke();
     ctx.fillStyle = '#9cc2ff';
     ctx.beginPath(); ctx.arc(view.ghostAt.x, view.ghostAt.y, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
   }
+  const lanes = { side: L.lx + L.colW + 8, tapes: L.speedX + 92 };
   for (const p of view.pins) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
     const keep = [...(view.rings ?? []), ...(view.plane ? [view.plane] : [])];
     if (run.ruleBand) keep.push({ x: 0, y: 0, w: W, h: 88 });
-    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, keep);
+    pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, keep, lanes);
   }
-  const L = hudLayout(run, W, H);
   headingRibbon(ctx, W / 2, L.ribbonY, 420, r.heading, L.band);
   if (L.band) ruleBand(ctx, W, L.bandY, L.bandH);
-  speedTape(ctx, 318, 210, 78, 300, r.kt, gate?.speedWin);
-  altTape(ctx, W - 396, 210, 84, 300, r.ft, gate?.altWin);
+  speedTape(ctx, L.speedX, 210, 78, 300, r.kt, gate?.speedWin);
+  altTape(ctx, L.altX, 210, 84, 300, r.ft, gate?.altWin);
   // Smoke status under the altitude tape (throttle and flaps live in the left column).
   ctx.fillStyle = run.smokeOn ? 'rgba(238,240,242,0.92)' : 'rgba(0,0,0,0.5)';
-  ctx.fillRect(W - 396, 522, 84, 26);
-  registerBox('smoke status', W - 396, 522, 84, 26);
-  text(ctx, run.smokeOn ? 'SMOKE ON' : 'SMOKE OFF', W - 354, 535, 14, run.smokeOn ? '#111' : '#cfd9e0', 'center');
+  ctx.fillRect(L.altX, 522, 84, 26);
+  registerBox('smoke status', L.altX, 522, 84, 26);
+  text(ctx, run.smokeOn ? 'SMOKE ON' : 'SMOKE OFF', L.altX + 42, 535, 14, run.smokeOn ? '#111' : '#cfd9e0', 'center');
   // Phase line under the heading ribbon.
   const phase = run.phase === 'figure' ? `SCORING FIGURE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()} · SMOKE ${run.smokeOn ? 'ON' : 'OFF'}` : run.phase === 'transit' ? `TURNAROUND · GATE ${run.figIndex + 1}/${run.figureIds.length} · ${run.figure.name.toUpperCase()} IN ${Math.round(view.gateDist ?? 0)} M · SMOKE ${run.smokeOn ? 'ON' : 'OFF'}` : run.phase === 'approach' ? 'LANDING · RUNWAY ' + (run.landing?.dir > 0 ? '09' : '27') : run.phase.toUpperCase();
   if (!run.decision) {
     // On a plate, so it reads over smoke and sky alike.
     ctx.font = `bold 15px ${FONT}`;
-    const pw = Math.min(ctx.measureText(phase).width + 24, 600);
+    const pw = Math.min(ctx.measureText(phase).width + 24, 560);
     ctx.fillStyle = 'rgba(26,18,12,0.7)';
-    ctx.fillRect(W / 2 - pw / 2, H - PANEL_H - 26, pw, 23);
-    registerBox('status line', W / 2 - pw / 2, H - PANEL_H - 26, pw, 23);
-    text(ctx, phase, W / 2, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
+    ctx.fillRect(W / 2 - pw / 2 - 40, H - PANEL_H - 26, pw, 23);
+    registerBox('status line', W / 2 - pw / 2 - 40, H - PANEL_H - 26, pw, 23);
+    text(ctx, phase, W / 2 - 40, H - PANEL_H - 14, 15, '#dfe8ee', 'center');
   }
 
-  const { colW, rx } = L;
+  const { colW, lx, rx } = L;
   // run.hudMin (the cockpit shot): flight instruments only, the canopy clear at both sides.
   if (!run.hudMin) {
-    showCard(ctx, run, 12, L.showY, colW);
-    objectives(ctx, run, 12, L.objY, colW);
-    rivalBox(ctx, run, 12, L.rivalY, colW);
-    disciplineBox(ctx, run, 12, L.discY, colW);
-    radioBox(ctx, run, 12, L.radioY, colW);
+    objectives(ctx, run, lx, L.progY, colW);
+    rivalBox(ctx, run, lx, L.rivalY, colW);
+    disciplineBox(ctx, run, lx, L.discY, colW);
+    radioBox(ctx, run, lx, L.radioY, colW);
     judgesRow(ctx, run, rx, L.judgesY, colW);
     resources(ctx, run, rx, L.resY, colW);
-    boxMap(ctx, run, rx, L.mapY, colW, L.mapH);
-    windBlock(ctx, run, rx, L.windY, colW);
-    nextGateBox(ctx, run, rx, L.nextY, colW, view.next);
   }
   verdictCard(ctx, run, W);
   callouts(ctx, run, W);
   const dbox = decisionBox(ctx, run, W, H);
   drawPanel(ctx, 0, H - PANEL_H, W, PANEL_H, r);
+  if (!run.hudMin && !run.decision) windTag(ctx, run, W, H - PANEL_H);
   if (run.paused) {
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H - PANEL_H);
     outlined(ctx, 'PAUSED', W / 2, H / 2 - 40, 64, PAPER);
@@ -751,4 +702,3 @@ export function drawHud(ctx, run, W, H, view) {
   }
   return { decision: dbox };
 }
-

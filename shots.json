@@ -1,7 +1,7 @@
 [
   {
     "name": "1-cover.jpg",
-    "query": "?shot=cover&seed=2&show=5&len=2&fig=4&at=0.97&l1=1.5&slew=0.25&framed=24&cam=world&az=145&el=5&dist=400&fov=68&sx=590&sy=550&hero=12"
+    "query": "?shot=cover&seed=2&show=5&len=2&fig=4&at=0.97&l1=1.5&slew=0.25&framed=24&cam=world&az=142&el=33&dist=500&fov=68&sx=650&sy=520&hero=14"
   },
   {
     "name": "2-decision.jpg",
@@ -13,6 +13,6 @@
   },
   {
     "name": "4-programme.jpg",
-    "query": "?shot=programme&seed=1"
+    "query": "?shot=programme&seed=1&sel=5"
   }
 ]

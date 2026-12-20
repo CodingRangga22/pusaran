@@ -34,7 +34,7 @@ export function createScene(show, seed) {
   const fieldTints = T.terraces
     ? [[0.9, 1.12, 0.85], [0.8, 1.05, 0.95], [1.0, 1.18, 0.8], [0.85, 1.0, 1.05], [1.1, 1.15, 0.75]]
     : light.clear
-      ? [[0.85, 1.08, 0.75], [1.0, 1.15, 0.6], [0.7, 0.95, 0.7], [1.1, 1.12, 0.6], [0.8, 1.02, 0.85], [0.95, 1.2, 0.7]]
+      ? [[0.85, 1.08, 0.75], [1.0, 1.15, 0.6], [0.62, 0.86, 0.62], [1.45, 1.18, 0.55], [0.8, 1.02, 0.85], [0.95, 1.2, 0.7], [0.5, 0.72, 0.55], [2.6, 1.08, 0.75], [1.7, 1.25, 0.6]]
       : [[0.95, 1.05, 0.8], [1.15, 1.05, 0.7], [0.85, 0.95, 0.75], [1.25, 1.1, 0.75], [0.8, 0.9, 0.7], [1.05, 1.12, 0.85]];
   const fields = [];
   for (let x = -4200; x < 4200; x += 300) {
@@ -92,7 +92,7 @@ export function createScene(show, seed) {
   // Town or harbour: whitewashed houses with terracotta roofs, a quay, boats, a breakwater.
   const lights = [];
   if (town) {
-    const roofs = ['#b8553a', '#c4683f', '#a64a35', '#cf7a48', '#8f4a3a'];
+    const roofs = ['#c8432b', '#d9622f', '#b23a28', '#d4962c', '#e07a32'];
     const walls = ['#f1e6d2', '#e9d9bd', '#f4efe4', '#dcc7a6', '#efd9b4'];
     const nHouses = Math.round(70 * town.size);
     for (let i = 0; i < nHouses; i++) {
@@ -166,6 +166,20 @@ export function createScene(show, seed) {
       const ox = (-along.z / n) * side * (9 + rr.range(0, 4)), oz = (along.x / n) * side * (9 + rr.range(0, 4));
       const x = r.a.x + (along.x / n) * t + ox, z = r.a.z + (along.z / n) * t + oz;
       if (onLand(x, z)) trees.push({ x, z, h: rr.range(9, 15), r: rr.range(3.5, 6), tone: rr.range(0.8, 1.2) });
+    }
+  }
+  // Farmsteads among the fields: little clusters of whitewashed houses under red and ochre
+  // roofs, from their own stream so the scenery above stays as it was.
+  const rf = makeRng(hashSeed(seed, show.venue?.id ?? 'venue', 'farms'));
+  const farmRoofs = ['#c8432b', '#d4962c', '#b23a28', '#e07a32', '#c95a2c'];
+  for (let i = 0; i < 70; i++) {
+    const cx = rf.range(-3200, 3200), cz = rf.range(-2200, 900);
+    const n = rf.int(4) + 2;
+    for (let j = 0; j < n; j++) {
+      const x = cx + rf.range(-40, 40), z = cz + rf.range(-30, 30);
+      const w = rf.range(10, 18), d = rf.range(8, 13), h = rf.range(4, 7);
+      const roof = rf.pick(farmRoofs);
+      if (onLand(x, z) && Math.hypot(x, z - 300) > 420) objects.push({ kind: 'house', pos: v3(x, 0, z), w, d, h, color: rf.pick(['#f1e6d2', '#f4efe4', '#e9d9bd']), roof });
     }
   }
   return { show, light, T, coast, sunDir, fields, forests, objects, people, clouds, stars, lights, seed, roads, trees };
@@ -351,7 +365,7 @@ function drawVolcanoDetail(ctx, P, scene, col, VAZ) {
   const foot = at(VAZ + sunSide * 15, 0.3);
   const footIn = at(VAZ + sunSide * 3, 0.3);
   if (peak && foot && footIn) {
-    ctx.fillStyle = css(mix(col, rgb('#f2a964'), L.clear ? 0.5 : 0.22 * L.warm + 0.05));
+    ctx.fillStyle = css(mix(col, rgb(L.clear ? '#f59a4e' : '#f2a964'), L.clear ? 0.62 : 0.22 * L.warm + 0.05));
     ctx.beginPath();
     ctx.moveTo(peak.x, peak.y);
     ctx.lineTo(foot.x, foot.y);
@@ -428,15 +442,29 @@ function drawGround(ctx, P, scene, hz) {
   const base = scene.T.coast[0];
   const land = rgb(L.land), sea = rgb(L.sea), haze = rgb(L.haze);
   // Sea, then land over it up to the coast.
-  fillPoly(ctx, P, [v3(-FAR, 0, base - 500), v3(FAR, 0, base - 500), v3(FAR, 0, FAR), v3(-FAR, 0, FAR)], hazed(sea, haze, 3000));
+  // A venue with a channel (L.deep): dark blue open water, the sea colour over the reef flat,
+  // then turquoise shallows and pale sand-bottom water at the beach.
+  const deep = L.deep && !L.night ? rgb(L.deep) : null;
+  fillPoly(ctx, P, [v3(-FAR, 0, base - 500), v3(FAR, 0, base - 500), v3(FAR, 0, FAR), v3(-FAR, 0, FAR)], hazed(deep ?? sea, haze, 3000));
   const near = coastline(scene, -6000, 6000, 60);
-  // Shallows and lagoon: a lighter band of sea along the shore.
-  const shallow = mix(sea, rgb(L.night ? '#1d3040' : '#5fc2bc'), 0.45);
-  for (let i = 0; i < near.length - 1; i++) {
-    const a = near[i], b = near[i + 1];
-    const d = Math.hypot(a.x - cam.x, a.z - cam.z);
-    if (d > 9000) continue;
-    fillPoly(ctx, P, [v3(a.x, 0, a.z), v3(b.x, 0, b.z), v3(b.x, 0, b.z + 140), v3(a.x, 0, a.z + 140)], hazed(shallow, haze, d), 0.55);
+  const band = (from, to, color, alpha) => {
+    for (let i = 0; i < near.length - 1; i++) {
+      const a = near[i], b = near[i + 1];
+      const d = Math.hypot(a.x - cam.x, a.z - cam.z);
+      if (d > 9000) continue;
+      // Wobble the outer edge so the reef line is not ruled.
+      const wa = to > 300 ? 60 * Math.sin(a.x / 170) + 35 * Math.sin(a.x / 61) : 0, wb = to > 300 ? 60 * Math.sin(b.x / 170) + 35 * Math.sin(b.x / 61) : 0;
+      fillPoly(ctx, P, [v3(a.x, 0, a.z + from), v3(b.x, 0, b.z + from), v3(b.x, 0, b.z + to + wb), v3(a.x, 0, a.z + to + wa)], hazed(color, haze, d), alpha);
+    }
+  };
+  if (deep) {
+    band(0, 620, sea, 0.55);
+    band(0, 420, sea, 0.7);
+    band(0, 190, mix(sea, rgb('#58ead6'), 0.5), 0.75);
+    band(0, 60, mix(sea, rgb('#c9f4e4'), 0.55), 0.7);
+  } else {
+    // Shallows and lagoon: a lighter band of sea along the shore.
+    band(0, 140, mix(sea, rgb(L.night ? '#1d3040' : '#5fc2bc'), 0.45), 0.55);
   }
   // Wave crests: short light dashes across the near sea.
   if (!L.night) {
@@ -462,6 +490,11 @@ function drawGround(ctx, P, scene, hz) {
     if (d > 9000) continue;
     fillPoly(ctx, P, [v3(a.x, 0, a.z - 30), v3(b.x, 0, b.z - 30), v3(b.x, 0, b.z + 4), v3(a.x, 0, a.z + 4)], hazed(beach, haze, d));
     fillPoly(ctx, P, [v3(a.x, 0, a.z + 4), v3(b.x, 0, b.z + 4), v3(b.x, 0, b.z + 16), v3(a.x, 0, a.z + 16)], hazed(rgb(L.night ? '#6a7280' : '#f4f6f0'), haze, d), 0.8);
+    // A channel venue: a second, broken line of surf where the swell breaks on the reef.
+    if (deep && hash01(a.x, 7) > 0.3) {
+      const r0 = 410 + 60 * Math.sin(a.x / 170) + 35 * Math.sin(a.x / 61), r1 = 410 + 60 * Math.sin(b.x / 170) + 35 * Math.sin(b.x / 61);
+      fillPoly(ctx, P, [v3(a.x, 0, a.z + r0 - 4), v3(b.x, 0, b.z + r1 - 4), v3(b.x, 0, b.z + r1 + 7), v3(a.x, 0, a.z + r0 + 7)], hazed(rgb('#e6f4ef'), haze, d), 0.55);
+    }
   }
   // Fields (or rice terraces), far first.
   const fs = scene.fields.map((f) => ({ f, d: Math.hypot(f.pts[0].x + 150 - cam.x, f.pts[0].z + 130 - cam.z) })).filter((x) => x.d < 9000).sort((a, b) => b.d - a.d);
@@ -704,6 +737,15 @@ function drawAirfield(ctx, P, scene) {
   const zc = RUNWAY.z, hl = RUNWAY.halfLength, hw = RUNWAY.halfWidth;
   const grass = shade(rgb(scene.light.land), 1.08);
   fillPoly(ctx, P, [v3(-1000, 0, 130), v3(1000, 0, 130), v3(1000, 0, 600), v3(-1000, 0, 600)], hazed(grass, haze, camD(0, 300)));
+  // Mown grass: long light and dark stripes along the runway, over the field and the crowd
+  // enclosure, so the near ground reads as cut turf rather than one flat green.
+  if (!scene.light.night) {
+    for (let z = -250, k = 0; z < 600; z += 22, k++) {
+      if (z > 110 && z < 135) continue;
+      const tone = k % 2 ? mix(grass, [236, 246, 170], 0.2) : shade(grass, 0.86);
+      fillPoly(ctx, P, [v3(-1000, 0.01, z), v3(1000, 0.01, z), v3(1000, 0.01, z + 11), v3(-1000, 0.01, z + 11)], hazed(tone, haze, camD(0, z)), 0.55);
+    }
+  }
   // Apron, taxiway and runway.
   fillPoly(ctx, P, [v3(160, 0.02, 395), v3(700, 0.02, 395), v3(700, 0.02, 490), v3(160, 0.02, 490)], hazed(rgb('#9c9a92'), haze, camD(400, 440)));
   fillPoly(ctx, P, [v3(-hl, 0.02, 352), v3(hl, 0.02, 352), v3(hl, 0.02, 366), v3(-hl, 0.02, 366)], hazed(rgb('#5d5f60'), haze, camD(0, 360)));
@@ -777,7 +819,7 @@ function drawAirfield(ctx, P, scene) {
  */
 function groundShadow(ctx, P, scene, c, hx, hz, h, rot, dist) {
   if (dist > 3500 || scene.light.night) return;
-  const s = scene.sunDir, k = Math.min(2.2, 1 / Math.max(0.25, s.y)) * h;
+  const s = scene.sunDir, k = Math.min(3, 1 / Math.max(0.25, s.y)) * h;
   const ox = -s.x * k, oz = -s.z * k;
   const cr = Math.cos(rot), sr = Math.sin(rot);
   const foot = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([a, b]) => [c.x + a * cr - b * sr, c.z + a * sr + b * cr]);
@@ -1258,6 +1300,36 @@ function drawNightGround(ctx, P, scene) {
     ctx.fillRect(p.x - r * 2.4, p.y - r * 2.4, r * 4.8, r * 4.8);
   }
   ctx.restore();
+}
+
+/**
+ * How much of the frame is sky, for the shot check: the world is drawn twice off screen,
+ * once as sky and clouds only and once whole; a sampled pixel counts as sky where the two
+ * agree and it lies above the horizon. Returns the fraction of rows 0..`bottom` and the
+ * horizon's screen row at the frame centre.
+ */
+export function skyFraction(P, scene, W, H, bottom = H, step = 4) {
+  const make = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c.getContext('2d'); };
+  const a = make(), b = make();
+  HAZE_K = 1 - 0.65 * (scene.light.clear ?? 0);
+  drawSky(a, P, scene, W, H);
+  drawClouds(a, P, scene);
+  drawWorld(b, P, scene, W, H);
+  const pa = a.getImageData(0, 0, W, bottom).data, pb = b.getImageData(0, 0, W, bottom).data;
+  const hz = horizon(P);
+  const above = (x, y) => hz && (x - hz.mid.x) * hz.nx + (y - hz.mid.y) * hz.ny < 0;
+  let sky = 0, n = 0;
+  for (let y = step / 2; y < bottom; y += step) {
+    for (let x = step / 2; x < W; x += step) {
+      n++;
+      const i = (Math.floor(y) * W + Math.floor(x)) * 4;
+      const same = Math.abs(pa[i] - pb[i]) + Math.abs(pa[i + 1] - pb[i + 1]) + Math.abs(pa[i + 2] - pb[i + 2]) < 6;
+      if (same && above(x, y)) sky++;
+    }
+  }
+  // The horizon row at the frame's centre column.
+  const hy = hz ? hz.mid.y - ((W / 2 - hz.mid.x) * hz.nx) / (hz.ny || 1e-6) : null;
+  return { frac: sky / n, horizonY: hy == null ? null : Math.round(hy) };
 }
 
 /** Everything behind the aircraft: sky, skyline, ground, airfield, scenery, night lights. */

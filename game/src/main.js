@@ -244,7 +244,7 @@ export function renderFlying(run, scene, cam) {
     }
     drawCockpit(ctx, W, H, P, scene, run, H - PANEL_H);
   }
-  const view = { pins, rings, plane, ghostAt, next: nextGateInfo(run), gateDist: distanceToGate(run), lead: Boolean(lead) };
+  const view = { pins, rings, plane, ghostAt, gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
   // Layout assert: the aircraft clear of every panel, tape and label, and inside the frame.
   hudPanels(run, W, H).forEach((r, i) => registerSolid(`hud panel ${i}`, r.x, r.y, r.w, r.h));
@@ -272,19 +272,6 @@ export function renderFlying(run, scene, cam) {
 
 let previewCache = { key: '', fig: null };
 /** The entry gate of the figure after this one, placed the way the sequence will fly it. */
-/** The next gate to fly, for the side column: the one ahead in a turnaround, else the next figure's. */
-function nextGateInfo(run) {
-  if (!run.figure || (run.phase !== 'transit' && run.phase !== 'figure')) return null;
-  const fig = run.phase === 'transit' ? run.figure : nextGatePreview(run);
-  if (!fig) return null;
-  const n = run.figIndex + (run.phase === 'transit' ? 1 : 2);
-  return {
-    n, of: run.figureIds.length, name: fig.name.toUpperCase(),
-    kt: fig.gate.speedWin.map((v) => Math.round(v * MS_TO_KT)),
-    ft: fig.gate.altWin.map((v) => Math.round(v * M_TO_FT)),
-  };
-}
-
 function nextGatePreview(run) {
   if (run.phase !== 'figure' || run.figIndex + 1 >= run.figureIds.length) return null;
   const key = `${run.show.id}:${run.figIndex}:${run.figureIds[run.figIndex + 1]}`;
@@ -309,11 +296,13 @@ function frame(ts) {
     updateAudio(state.audio, state.run, !state.run.paused);
   } else if (state.mode === 'board') {
     boardKeys(takeActions(state.inp));
+    // The board's live island turns slowly with the clock (the shot director keeps t = 0).
+    state.ui.t = ts / 1000;
     state.regions = drawCareerBoard(ctx, W, H, state.career, state.ui, currentPlane());
     updateAudio(state.audio, null, false);
   } else if (state.mode === 'debrief') {
     debriefKeys(takeActions(state.inp));
-    if (state.mode === 'debrief') state.regions = drawDebrief(ctx, W, H, state.run, state.debrief, state.fresh, state.career);
+    if (state.mode === 'debrief') state.regions = drawDebrief(ctx, W, H, state.run, state.debrief, state.fresh, state.career, state.scene);
   }
   requestAnimationFrame(frame);
 }

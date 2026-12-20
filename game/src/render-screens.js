@@ -13,11 +13,13 @@ import { ALL_SHOWS, PROGRAMME_LENGTHS, SPECIALS, VENUES, programmeFigures, showL
 import { drawTraceOverlay } from './render-hud.js';
 import { drawAircraftPortrait } from './render-aircraft.js';
 import { fitText, registerBox } from './ui-fit.js';
+import { drawBoardIsland, drawDebriefIsland } from './island-view.js';
 import { clamp } from './vector-math.js';
 
 const GOLD = '#ffc23d';
 const FONT = 'Arial, sans-serif';
-const INK = 'rgba(26,18,12,0.8)';
+// Cards are dark glass over the live island: dense enough to read, thin enough to see through.
+const INK = 'rgba(26,18,12,0.74)';
 
 function text(ctx, s, x, y, size, color = '#fff', align = 'left', weight = 'bold') {
   ctx.fillStyle = color;
@@ -195,242 +197,257 @@ function chip(ctx, s, x, y, color) {
 
 // ---------------------------------------------------------------- career board
 
-/** Career board. `ui` = {showIndex, lengthIndex, focus:'shows'|'refits', refitIndex, planeIndex}. */
+/** Career board. `ui` = {showIndex, lengthIndex, focus:'shows'|'refits', refitIndex, planeIndex, t}. */
 export function drawCareerBoard(ctx, W, H, career, ui, plane) {
   const regions = [];
   const sel = ALL_SHOWS[ui.showIndex];
-  backdrop(ctx, W, H, sel);
-  // Title with the real counts.
-  text(ctx, 'PUSARAN', 28, 46, 60, GOLD);
-  text(ctx, 'FLY THE FIGURE · THE SMOKE YOU LEAVE IS THE ONLY SCORE', 330, 34, 20, '#fff');
+  // The selected show's venue, live, the chosen aircraft circling the box with smoke on.
+  // Night shows keep the painted night backdrop.
+  if (showLight(sel).night) backdrop(ctx, W, H, sel);
+  else drawBoardIsland(ctx, W, H, sel, plane, ui.t ?? 0);
+  // Title band with the real counts.
+  glass(ctx, 0, 0, W, 72);
+  text(ctx, 'PUSARAN', 24, 38, 50, GOLD);
+  text(ctx, 'FLY THE FIGURE · THE SMOKE YOU LEAVE IS THE ONLY SCORE', 300, 26, 19, '#fff');
   const nMedals = ALL_SHOWS.length * MEDALS.length;
-  text(ctx, `${VENUES.length} VENUES · ${ALL_SHOWS.length} SHOWS · ${FIGURE_IDS.length} FIGURES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${nMedals} MEDALS · ${PROGRAMME_LENGTHS.length} PROGRAMME LENGTHS`, 330, 62, 15, '#f3dcbc');
+  text(ctx, `${VENUES.length} VENUES · ${ALL_SHOWS.length} SHOWS · ${FIGURE_IDS.length} FIGURES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${nMedals} MEDALS · ${PROGRAMME_LENGTHS.length} LENGTHS`, 300, 52, 14, '#f3dcbc');
 
-  // Venue tabs: a 3 x 2 grid.
+  // Left: venue tabs (3 x 2) and the venue's four shows.
+  const LX = 16, LW = 340;
   VENUES.forEach((v, i) => {
-    const x = 20 + (i % 3) * 135, y = 84 + Math.floor(i / 3) * 36;
+    const x = LX + (i % 3) * 116, y = 82 + Math.floor(i / 3) * 36;
     const hot = v === sel.venue;
-    card(ctx, x, y, 130, 32, hot, `venue tab ${v.id}`);
-    text(ctx, `${i + 1} ${v.name}`, x + 8, y + 16.5, 13, hot ? GOLD : '#f1e3cc');
-    regions.push({ x, y, w: 130, h: 32, action: { type: 'venue', index: i } });
+    card(ctx, x, y, 108, 30, hot, `venue tab ${v.id}`);
+    text(ctx, `${i + 1} ${v.name}`, x + 7, y + 15.5, 12, hot ? GOLD : '#f1e3cc');
+    regions.push({ x, y, w: 108, h: 30, action: { type: 'venue', index: i } });
   });
   const venue = sel.venue;
-  text(ctx, venue.place.toUpperCase(), 22, 170, 13, '#f3dcbc');
+  card(ctx, LX, 154, LW, 40, false, 'venue line');
+  text(ctx, venue.place.toUpperCase(), LX + 8, 166, 12, '#f3dcbc');
   const vm = venue.shows.reduce((n, s) => n + (career.medals[s.id]?.length ?? 0), 0);
-  text(ctx, `WIND ${String(venue.wind.fromDeg).padStart(3, '0')}° ${venue.wind.kt} KT · MEDALS ${vm}/${venue.shows.length * MEDALS.length}`, 22, 190, 13, '#cfd9e0', 'left', 'normal');
+  text(ctx, `WIND ${String(venue.wind.fromDeg).padStart(3, '0')}° ${venue.wind.kt} KT · MEDALS ${vm}/${venue.shows.length * MEDALS.length}`, LX + 8, 184, 12, '#cfd9e0', 'left', 'normal');
   ALL_SHOWS.forEach((s, i) => {
     if (s.venue !== venue) return;
-    const y = 204 + s.inVenue * 122;
+    const y = 200 + s.inVenue * 102;
     const open = isUnlocked(career, i);
     const hot = i === ui.showIndex;
-    card(ctx, 20, y, 400, 116, hot, `show card ${s.id}`);
-    text(ctx, `SHOW ${s.inVenue + 1}`, 34, y + 22, 22, hot ? GOLD : '#fff');
-    if (s.special) chip(ctx, SPECIALS[s.special].label, 132, y + 22, s.special === 'night' ? '#9fb7ff' : '#ffc23d');
-    else text(ctx, s.kind, 132, y + 22, 16, hot ? GOLD : '#cfd9e0');
-    text(ctx, s.name.toUpperCase(), 34, y + 50, 17, '#fff');
-    text(ctx, `${s.figures.length} FIGURES · WIND ${s.wind.kt} KT · ${s.light.toUpperCase()}`, 34, y + 74, 13, '#cfd9e0', 'left', 'normal');
+    card(ctx, LX, y, LW, 96, hot, `show card ${s.id}`);
+    text(ctx, `SHOW ${s.inVenue + 1}`, LX + 12, y + 20, 19, hot ? GOLD : '#fff');
+    if (s.special) chip(ctx, SPECIALS[s.special].label, LX + 98, y + 20, s.special === 'night' ? '#9fb7ff' : '#ffc23d');
+    else text(ctx, s.kind, LX + 98, y + 20, 14, hot ? GOLD : '#cfd9e0');
+    text(ctx, s.name.toUpperCase(), LX + 12, y + 44, 15, '#fff');
+    text(ctx, `${s.figures.length} FIGURES · WIND ${s.wind.kt} KT · ${s.light.toUpperCase()}`, LX + 12, y + 64, 12, '#cfd9e0', 'left', 'normal');
     const best = career.best[s.id];
-    text(ctx, open ? (best ? `BEST ${best}` : 'NOT FLOWN') : 'LOCKED · FLY THE SHOW BEFORE', 34, y + 98, 13, open ? '#9fe3b0' : '#ff9c8f');
+    text(ctx, open ? (best ? `BEST ${best}` : 'NOT FLOWN') : 'LOCKED · FLY THE SHOW BEFORE', LX + 12, y + 84, 12, open ? '#9fe3b0' : '#ff9c8f');
     const won = career.medals[s.id] ?? [];
-    MEDALS.forEach((m, k) => medalIcon(ctx, 314 + k * 34, y + 60, 14, won.includes(m.id), m.label[0]));
-    regions.push({ x: 20, y, w: 400, h: 116, action: { type: 'show', index: i } });
+    MEDALS.forEach((m, k) => medalIcon(ctx, LX + LW - 84 + k * 30, y + 54, 12, won.includes(m.id), m.label[0]));
+    regions.push({ x: LX, y, w: LW, h: 96, action: { type: 'show', index: i } });
   });
 
-  // Programme column.
-  const px = 440, pw = 430;
-  card(ctx, px, 84, pw, 596, false, 'programme');
-  text(ctx, `PROGRAMME · ${sel.name.toUpperCase()}`, px + 16, 108, 20, GOLD);
+  // Centre: the island stays open above; the programme card sits under it.
+  const px = 372, pw = 536, py = 392, ph = 298;
+  card(ctx, px, py, pw, ph, false, 'programme');
+  text(ctx, `PROGRAMME · ${sel.name.toUpperCase()}`, px + 14, py + 20, 17, GOLD);
   PROGRAMME_LENGTHS.forEach((l, i) => {
-    const bx = px + 16 + i * 136, hot = i === ui.lengthIndex;
-    card(ctx, bx, 126, 128, 34, hot, `button length ${l.id}`);
-    text(ctx, l.label, bx + 64, 143, 14, hot ? GOLD : '#cfd9e0', 'center');
-    regions.push({ x: bx, y: 126, w: 128, h: 34, action: { type: 'length', index: i } });
+    const bx = px + 14 + i * 124, hot = i === ui.lengthIndex;
+    card(ctx, bx, py + 36, 116, 28, hot, `button length ${l.id}`);
+    text(ctx, l.label, bx + 58, py + 50, 13, hot ? GOLD : '#cfd9e0', 'center');
+    regions.push({ x: bx, y: py + 36, w: 116, h: 28, action: { type: 'length', index: i } });
   });
   const ids = programmeFigures(sel, PROGRAMME_LENGTHS[ui.lengthIndex].id);
-  const cols = 2, cw = (pw - 40) / cols, rh = ids.length > 8 ? 54 : 64;
+  const cols = ids.length > 6 ? 4 : 3, rows = Math.ceil(ids.length / cols);
+  const cw = (pw - 28 - (cols - 1) * 6) / cols, rh = rows > 2 ? 38 : 50;
   ids.forEach((id, i) => {
-    const cx = px + 16 + (i % cols) * (cw + 8), cy = 172 + Math.floor(i / cols) * (rh + 6);
+    const cx = px + 14 + (i % cols) * (cw + 6), cy = py + 72 + Math.floor(i / cols) * (rh + 6);
     registerBox(`figure card ${id}`, cx, cy, cw, rh);
-    ctx.fillStyle = 'rgba(255,255,255,0.07)';
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(cx, cy, cw, rh);
     ctx.fillStyle = 'rgba(10,8,4,0.45)';
-    ctx.fillRect(cx + 3, cy + 3, 78, rh - 6);
-    figureIcon(ctx, id, cx + 3, cy + 3, 78, rh - 6);
-    text(ctx, `${i + 1}. ${FIGURES[id].name.toUpperCase()}`, cx + 88, cy + rh / 2 - 10, 13, '#fff');
-    text(ctx, `K ${FIGURES[id].k}`, cx + 88, cy + rh / 2 + 11, 13, GOLD);
+    ctx.fillRect(cx + 3, cy + 3, 62, rh - 6);
+    figureIcon(ctx, id, cx + 3, cy + 3, 62, rh - 6);
+    text(ctx, `${i + 1}. ${FIGURES[id].name.toUpperCase()}`, cx + 70, cy + rh / 2 - 8, 12, '#fff');
+    text(ctx, `K ${FIGURES[id].k}`, cx + 70, cy + rh / 2 + 10, 12, GOLD);
   });
-  let dy = 172 + Math.ceil(ids.length / cols) * (rh + 6) + 10;
+  let dy = py + 72 + rows * (rh + 6) + 10;
   if (sel.special) {
-    text(ctx, `${SPECIALS[sel.special].label}: ${SPECIALS[sel.special].note.toUpperCase()}`, px + 16, dy + 6, 13, '#9fe3ff');
-    dy += 24;
+    text(ctx, `${SPECIALS[sel.special].label}: ${SPECIALS[sel.special].note.toUpperCase()}`, px + 14, dy, 12, '#9fe3ff');
+    dy += 19;
   }
-  text(ctx, 'DECISIONS IN THIS SHOW', px + 16, dy + 8, 14, GOLD);
   const asked = (sel.decisions ?? []).filter((d) => d.at < ids.length);
-  if (!asked.length) text(ctx, 'NONE IN THIS PROGRAMME LENGTH', px + 16, dy + 30, 13, '#9fb0ba', 'left', 'normal');
-  asked.forEach((d, i) => {
+  if (!asked.length) { text(ctx, 'DECISIONS · NONE IN THIS PROGRAMME LENGTH', px + 14, dy, 12, '#9fb0ba'); dy += 19; }
+  asked.forEach((d) => {
     const what = d.kind === 'gust' ? `GUST ${d.kt} KT · PUSH OR RESET` : d.kind === 'oil' ? 'SMOKE OIL SHORT · PAINT OR SAVE' : `FATIGUE · FLY OR SWAP TO ${FIGURES[d.swapTo].name.toUpperCase()}`;
-    text(ctx, `BEFORE FIGURE ${d.at + 1}: ${what}`, px + 16, dy + 30 + i * 20, 13, '#efe4d4', 'left', 'normal');
+    text(ctx, `DECISION BEFORE FIGURE ${d.at + 1}: ${what}`, px + 14, dy, 12, '#efe4d4');
+    dy += 19;
   });
-  // Briefing: the show's numbers and how its three medals are won, down to the card's foot.
-  const by = Math.max(dy + 40 + Math.max(asked.length, 1) * 20, 470);
+  // Briefing in one line, then how the show's three medals are won.
   const kTotal = ids.reduce((n, id) => n + FIGURES[id].k, 0);
-  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(px + 10, by, pw - 20, 664 - by);
-  text(ctx, 'BRIEFING', px + 18, by + 16, 14, GOLD);
-  const brief = [
-    ['TOTAL K', `${kTotal}`], ['LIGHT', sel.light.toUpperCase()], ['WIND', `${String(sel.wind.fromDeg).padStart(3, '0')}° ${sel.wind.kt} KT`],
-    ['CROWD', `${Math.round(sel.crowd * 100)}%`], ['SMOKE OIL', `${Math.round(sel.oil * 100)}%`], ['FUEL', `${Math.round(sel.fuel * 100)}%`],
-  ];
-  brief.forEach(([k, v], i) => {
-    const bx = px + 18 + (i % 3) * 136, yy = by + 40 + Math.floor(i / 3) * 22;
-    text(ctx, k, bx, yy, 11, '#9fb0ba');
-    text(ctx, v, bx + 128, yy, 13, '#fff', 'right');
-  });
+  text(ctx, `TOTAL K ${kTotal} · ${sel.light.toUpperCase()} · WIND ${String(sel.wind.fromDeg).padStart(3, '0')}° ${sel.wind.kt} KT · CROWD ${Math.round(sel.crowd * 100)}% · OIL ${Math.round(sel.oil * 100)}% · FUEL ${Math.round(sel.fuel * 100)}%`, px + 14, dy, 12, '#cfd9e0', 'left', 'normal');
+  dy += 22;
   const won = career.medals[sel.id] ?? [];
-  const medalRules = { clean: 'AVERAGE 7.0 OR BETTER', line: '3 IN 4 FIGURES ON THE LINE', safe: 'NO SAFETY CALL, NO CRASH' };
+  const medalRules = { clean: 'AVERAGE 7.0+', line: '3 IN 4 ON THE LINE', safe: 'NO SAFETY CALL' };
   MEDALS.forEach((m, i) => {
-    const yy = by + 96 + i * 24;
-    if (yy > 652) return;
-    medalIcon(ctx, px + 30, yy, 10, won.includes(m.id), m.label[0]);
-    text(ctx, m.label, px + 48, yy, 12, '#fff');
-    text(ctx, medalRules[m.id], px + pw - 18, yy, 12, '#cfd9e0', 'right', 'normal');
+    const mx = px + 14 + i * 174;
+    medalIcon(ctx, mx + 10, dy, 10, won.includes(m.id), m.label[0]);
+    text(ctx, medalRules[m.id], mx + 25, dy, 11, '#fff');
   });
 
-  // Hangar column.
-  const hx = 890, hw = 370;
-  card(ctx, hx, 84, hw, 596, false, 'hangar');
-  text(ctx, 'HANGAR', hx + 16, 108, 20, GOLD);
-  text(ctx, `${career.planes.length}/${AIRFRAMES.length} AIRCRAFT OWNED`, hx + hw - 16, 108, 13, '#cfd9e0', 'right');
+  // Right: the hangar.
+  const hx = 924, hw = 340;
+  card(ctx, hx, 82, hw, 560, false, 'hangar');
+  text(ctx, 'HANGAR', hx + 12, 102, 18, GOLD);
+  text(ctx, `${career.planes.length}/${AIRFRAMES.length} AIRCRAFT OWNED`, hx + hw - 12, 102, 12, '#cfd9e0', 'right');
   AIRFRAMES.forEach((a, i) => {
-    const tx = hx + 12 + i * 87, ty = 124, tw = 82, th = 62;
+    const tx = hx + 10 + i * 81, ty = 116, tw = 77, th = 58;
     const owned = career.planes.includes(a.id);
     const hot = career.plane === a.id || (ui.focus === 'refits' && ui.refitIndex < 0 && ui.planeIndex === i);
     card(ctx, tx, ty, tw, th, hot, `button plane ${a.id}`);
-    drawAircraftPortrait(ctx, tx + 2, ty + 2, tw - 4, 40, a);
-    text(ctx, owned ? a.name.split(' ')[0] : `${a.cost} CR`, tx + tw / 2, ty + th - 10, 11, owned ? (career.plane === a.id ? GOLD : '#fff') : career.credits >= a.cost ? GOLD : '#ff9c8f', 'center');
+    drawAircraftPortrait(ctx, tx + 2, ty + 2, tw - 4, 38, a);
+    text(ctx, owned ? a.name.split(' ')[0] : `${a.cost} CR`, tx + tw / 2, ty + th - 9, 11, owned ? (career.plane === a.id ? GOLD : '#fff') : career.credits >= a.cost ? GOLD : '#ff9c8f', 'center');
     regions.push({ x: tx, y: ty, w: tw, h: th, action: { type: 'plane', index: i } });
   });
   ctx.fillStyle = 'rgba(255,230,190,0.06)';
-  ctx.fillRect(hx + 12, 194, hw - 24, 140);
-  drawAircraftPortrait(ctx, hx + 12, 194, hw - 24, 140, plane);
-  text(ctx, plane.name, hx + 16, 348, 18, '#fff');
-  text(ctx, plane.role.toUpperCase(), hx + 16, 368, 12, '#cfd9e0', 'left', 'normal');
-  const stat = (label, v, y) => { text(ctx, label, hx + 16, y, 12, '#cfd9e0'); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(hx + 130, y - 5, 220, 10); ctx.fillStyle = GOLD; ctx.fillRect(hx + 130, y - 5, 220 * clamp(v, 0, 1), 10); };
-  stat('POWER', plane.staticThrust / 7000, 388);
-  stat('ROLL RATE', plane.rollRate / 5, 406);
-  stat('SMOKE TANK', plane.smokeCapacity / 60, 424);
-  stat('FUEL', plane.fuelCapacity / 210, 442);
+  ctx.fillRect(hx + 10, 182, hw - 20, 108);
+  drawAircraftPortrait(ctx, hx + 10, 182, hw - 20, 108, plane);
+  text(ctx, plane.name, hx + 12, 306, 16, '#fff');
+  text(ctx, plane.role.toUpperCase(), hx + 12, 324, 11, '#cfd9e0', 'left', 'normal');
+  const stat = (label, v, y) => { text(ctx, label, hx + 12, y, 11, '#cfd9e0'); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(hx + 110, y - 4, 210, 8); ctx.fillStyle = GOLD; ctx.fillRect(hx + 110, y - 4, 210 * clamp(v, 0, 1), 8); };
+  stat('POWER', plane.staticThrust / 7000, 342);
+  stat('ROLL RATE', plane.rollRate / 5, 358);
+  stat('SMOKE TANK', plane.smokeCapacity / 60, 374);
+  stat('FUEL', plane.fuelCapacity / 210, 390);
   const mine = refitsFor(career.plane);
   const fitted = fittedRefits(career).length;
-  text(ctx, `REFITS · ${fitted}/${mine.length} FITTED · ${REFITS.length} IN ALL`, hx + 16, 466, 14, GOLD);
+  text(ctx, `REFITS · ${fitted}/${mine.length} FITTED · ${REFITS.length} IN ALL`, hx + 12, 412, 13, GOLD);
   mine.forEach((r, i) => {
-    const y = 478 + i * 33;
+    const y = 424 + i * 35;
     const owned = career.refits.includes(r.id);
     const hot = ui.focus === 'refits' && ui.refitIndex === i;
-    card(ctx, hx + 12, y, hw - 24, 30, hot, `button refit ${r.id}`);
-    text(ctx, r.group, hx + 20, y + 9, 9, '#d9b98a');
-    text(ctx, r.name, hx + 20, y + 21, 12, '#fff');
-    text(ctx, owned ? 'FITTED ✓' : `${r.cost} CR`, hx + hw - 20, y + 15, 13, owned ? '#9fe3b0' : career.credits >= r.cost ? GOLD : '#ff9c8f', 'right');
-    regions.push({ x: hx + 12, y, w: hw - 24, h: 30, action: { type: 'refit', index: i } });
+    card(ctx, hx + 10, y, hw - 20, 31, hot, `button refit ${r.id}`);
+    text(ctx, r.group, hx + 18, y + 9, 9, '#d9b98a');
+    text(ctx, r.name, hx + 18, y + 22, 12, '#fff');
+    text(ctx, owned ? 'FITTED ✓' : `${r.cost} CR`, hx + hw - 18, y + 16, 13, owned ? '#9fe3b0' : career.credits >= r.cost ? GOLD : '#ff9c8f', 'right');
+    regions.push({ x: hx + 10, y, w: hw - 20, h: 31, action: { type: 'refit', index: i } });
   });
 
   // Footer.
-  card(ctx, 20, 700, 1240, 84, false, 'footer');
+  card(ctx, 16, 700, 1248, 84, false, 'footer');
   const open = isUnlocked(career, ui.showIndex);
-  card(ctx, 1040, 712, 206, 60, open, 'button fly');
-  text(ctx, open ? `FLY SHOW ${sel.inVenue + 1} ▶` : 'LOCKED', 1143, 742, 22, open ? GOLD : '#ff9c8f', 'center');
-  regions.push({ x: 1040, y: 712, w: 206, h: 60, action: { type: 'fly' } });
-  text(ctx, `CREDITS ${career.credits} CR`, 40, 728, 24, GOLD);
-  text(ctx, `MEDALS ${medalCount(career)}/${nMedals} · SHOWS FLOWN ${career.flown}`, 40, 760, 16, '#fff');
+  card(ctx, 1046, 712, 206, 60, open, 'button fly');
+  text(ctx, open ? `FLY SHOW ${sel.inVenue + 1} ▶` : 'LOCKED', 1149, 742, 22, open ? GOLD : '#ff9c8f', 'center');
+  regions.push({ x: 1046, y: 712, w: 206, h: 60, action: { type: 'fly' } });
+  text(ctx, `CREDITS ${career.credits} CR`, 34, 728, 24, GOLD);
+  text(ctx, `MEDALS ${medalCount(career)}/${nMedals} · SHOWS FLOWN ${career.flown}`, 34, 760, 16, '#fff');
   text(ctx, 'KEYS  ↑↓ SHOW · 1–6 VENUE · ←→ LENGTH · TAB HANGAR · ENTER FLY OR BUY', 390, 728, 14, '#efe4d4');
   text(ctx, 'MOUSE  CLICK A VENUE, SHOW, LENGTH, AIRCRAFT OR REFIT', 390, 756, 14, '#efe4d4');
   void tunedAirframe;
   return regions;
 }
 
+/** A band of dark glass across the top of the island, for the title. */
+function glass(ctx, x, y, w, h) {
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, 'rgba(20,14,8,0.86)');
+  g.addColorStop(1, 'rgba(20,14,8,0.7)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(255,194,61,0.8)';
+  ctx.fillRect(x, y + h - 2, w, 2);
+  registerBox('title band', x, y, w, h);
+}
+
 // ---------------------------------------------------------------- debrief
 
-/** Debrief after a show. `ui.pick` = which figure's trace is shown large; `ui.before` = bests before this flight. */
-export function drawDebrief(ctx, W, H, run, ui, freshMedals, career = null) {
+/**
+ * Debrief after a show, over the island where it was flown: the aircraft where it stopped
+ * and the picked figure's two traces hang over the venue, with the cards around them.
+ * `ui.pick` = which figure's trace is shown; `ui.before` = bests before this flight.
+ * `scene` = the show's scenery (without it the painted backdrop is used).
+ */
+export function drawDebrief(ctx, W, H, run, ui, freshMedals, career = null, scene = null) {
   const regions = [];
-  backdrop(ctx, W, H, run.show);
   const s = run.summary;
-  text(ctx, `DEBRIEF · ${run.show.venue.name} · SHOW ${run.show.inVenue + 1} · ${run.show.name.toUpperCase()}`, 28, 40, 26, '#fff');
-  text(ctx, run.crashed ? 'CRASHED · NO CREDITS' : `TOTAL ${s.total} PTS · +${s.credits} CR${s.deadStick ? ' · DEAD-STICK LANDING ×3' : ''}`, 28, 80, 32, run.crashed ? '#ff5a48' : GOLD);
   const res = run.results;
   const pick = clamp(ui.pick, 0, Math.max(0, res.length - 1));
   const r = res[pick];
-  // Big overlay of the picked figure.
-  card(ctx, 20, 110, 720, 520, false, 'verdict');
+  if (scene && !scene.light.night) drawDebriefIsland(ctx, W, H, run, scene, r);
+  else backdrop(ctx, W, H, run.show);
+  card(ctx, 16, 12, 830, 78, false, 'title');
+  text(ctx, `DEBRIEF · ${run.show.venue.name} · SHOW ${run.show.inVenue + 1} · ${run.show.name.toUpperCase()}`, 30, 34, 22, '#fff');
+  text(ctx, run.crashed ? 'CRASHED · NO CREDITS' : `TOTAL ${s.total} PTS · +${s.credits} CR${s.deadStick ? ' · DEAD-STICK LANDING ×3' : ''}`, 30, 68, 28, run.crashed ? '#ff5a48' : GOLD);
+  // The picked figure: your smoke against the ideal, its score, what cost points, the judges.
+  const vx = 16, vy = 100, vw = 420, vh = 470;
+  card(ctx, vx, vy, vw, vh, false, 'verdict');
   if (r) {
-    text(ctx, `${pick + 1}. ${r.name.toUpperCase()}`, 36, 136, 26, GOLD);
-    text(ctx, 'IDEAL', 470, 136, 16, '#8fe8ff');
-    text(ctx, '— YOUR SMOKE', 530, 136, 16, '#fff');
-    if (r.ideal && !r.missed) drawTraceOverlay(ctx, r, 36, 156, 450, 330);
-    else text(ctx, 'NO TRACE: GATE NEVER FLOWN', 260, 320, 22, '#ff9c8f', 'center');
-    text(ctx, r.final.toFixed(1), 612, 230, 86, r.voided ? '#ff5a48' : GOLD, 'center');
-    text(ctx, r.verdict, 612, 290, 22, '#fff', 'center');
-    text(ctx, `+${r.points} PTS · K ${r.k}`, 612, 324, 18, '#cfd9e0', 'center');
-    text(ctx, 'WHAT COST POINTS', 500, 370, 15, GOLD);
-    (r.losses.length ? r.losses : [{ what: 'NOTHING', pts: 0, detail: 'clean figure' }]).slice(0, 5).forEach((l, i) => {
-      text(ctx, `−${l.pts.toFixed(1)}`, 500, 396 + i * 24, 15, '#ff9c8f');
-      text(ctx, l.detail.toUpperCase(), 548, 396 + i * 24, 12, '#fff', 'left', 'normal');
+    text(ctx, `${pick + 1}. ${r.name.toUpperCase()}`, vx + 12, vy + 22, 20, GOLD);
+    text(ctx, '··· IDEAL', vx + 12, vy + 44, 12, '#8fe8ff');
+    text(ctx, '— YOUR SMOKE · ALSO SHOWN OVER THE ISLAND', vx + 84, vy + 44, 12, '#fff');
+    if (r.ideal && !r.missed) drawTraceOverlay(ctx, r, vx + 12, vy + 56, 250, 170);
+    else text(ctx, 'NO TRACE: GATE NEVER FLOWN', vx + 137, vy + 140, 14, '#ff9c8f', 'center');
+    const sx = vx + 342;
+    text(ctx, r.final.toFixed(1), sx, vy + 110, 60, r.voided ? '#ff5a48' : GOLD, 'center');
+    text(ctx, r.verdict, sx, vy + 158, 18, '#fff', 'center');
+    text(ctx, `+${r.points} PTS · K ${r.k}`, sx, vy + 184, 14, '#cfd9e0', 'center');
+    text(ctx, 'WHAT COST POINTS', vx + 12, vy + 246, 13, GOLD);
+    (r.losses.length ? r.losses : [{ what: 'NOTHING', pts: 0, detail: 'clean figure' }]).slice(0, 4).forEach((l, i) => {
+      text(ctx, `−${l.pts.toFixed(1)}`, vx + 12, vy + 268 + i * 20, 13, '#ff9c8f');
+      text(ctx, l.detail.toUpperCase(), vx + 56, vy + 268 + i * 20, 12, '#fff', 'left', 'normal');
     });
-    text(ctx, "JUDGES' MARKS", 36, 512, 15, GOLD);
+    text(ctx, "JUDGES' MARKS", vx + 12, vy + 356, 13, GOLD);
     JUDGE_NAMES.forEach((n, i) => {
-      const x = 36 + i * 88;
-      ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x, 526, 80, 88);
-      text(ctx, n, x + 40, 546, 14, '#9fb0ba', 'center');
-      text(ctx, r.marks[i].toFixed(1), x + 40, 588, 34, '#fff', 'center');
+      const x = vx + 12 + i * 80;
+      ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(x, vy + 368, 74, 70);
+      text(ctx, n, x + 37, vy + 384, 12, '#9fb0ba', 'center');
+      text(ctx, r.marks[i].toFixed(1), x + 37, vy + 416, 28, '#fff', 'center');
     });
-    text(ctx, '← → FIGURE · ENTER CONTINUE', 500, 600, 14, '#cfd9e0');
+    text(ctx, '← → FIGURE · ENTER CONTINUE', vx + 12, vy + 456, 12, '#cfd9e0');
   } else {
     // Nothing flown: say what happened instead of leaving an empty card.
-    text(ctx, 'NO FIGURE FLOWN', 380, 300, 40, '#ff9c8f', 'center');
-    text(ctx, s.crashed ? 'The show ended before the first entry gate.' : 'The programme ended before the first entry gate.', 380, 346, 18, '#fff', 'center', 'normal');
-    text(ctx, 'Fly the run-in to the gold ring, inside its speed window.', 380, 376, 16, '#cfd9e0', 'center', 'normal');
-    text(ctx, 'ENTER CONTINUE · R IN FLIGHT RESTARTS THE SHOW', 380, 600, 14, '#cfd9e0', 'center');
+    text(ctx, 'NO FIGURE FLOWN', vx + vw / 2, vy + 160, 30, '#ff9c8f', 'center');
+    text(ctx, s.crashed ? 'The show ended before the first entry gate.' : 'The programme ended before the first entry gate.', vx + vw / 2, vy + 200, 14, '#fff', 'center', 'normal');
+    text(ctx, 'Fly the run-in to the gold ring, inside its speed window.', vx + vw / 2, vy + 226, 13, '#cfd9e0', 'center', 'normal');
+    text(ctx, 'ENTER CONTINUE · R IN FLIGHT RESTARTS THE SHOW', vx + vw / 2, vy + 456, 12, '#cfd9e0', 'center');
   }
 
-  // Every figure: this flight against your best before it, with the delta.
-  const fx = 760, fw = 500;
-  card(ctx, fx, 110, fw, 400, false, 'figures');
-  text(ctx, 'FIGURES · THIS FLIGHT VS YOUR BEST', fx + 16, 132, 18, GOLD);
+  // Right: every figure, this flight against your best before it, with the delta.
+  const fx = 864, fw = 400, fy = 100, fh = 300;
+  card(ctx, fx, fy, fw, fh, false, 'figures');
+  text(ctx, 'FIGURES · THIS FLIGHT VS YOUR BEST', fx + 12, fy + 20, 15, GOLD);
   const before = ui.before?.figBest ?? {};
-  const cols = { name: fx + 16, bar: fx + 222, score: fx + 352, best: fx + 396, delta: fx + 444, pts: fx + fw - 12 };
-  text(ctx, 'FIGURE', cols.name, 154, 11, '#9fb0ba');
-  text(ctx, 'THIS VS BEST', cols.bar, 154, 11, '#9fb0ba');
-  text(ctx, 'NOW', cols.score, 154, 11, '#9fb0ba', 'right');
-  text(ctx, 'BEST', cols.best, 154, 11, '#9fb0ba', 'right');
-  text(ctx, 'Δ', cols.delta, 154, 11, '#9fb0ba', 'right');
-  text(ctx, 'PTS', cols.pts, 154, 11, '#9fb0ba', 'right');
+  const cols = { name: fx + 12, bar: fx + 172, score: fx + 272, best: fx + 306, delta: fx + 348, pts: fx + fw - 10 };
+  text(ctx, 'FIGURE', cols.name, fy + 40, 10, '#9fb0ba');
+  text(ctx, 'VS BEST', cols.bar, fy + 40, 10, '#9fb0ba');
+  text(ctx, 'NOW', cols.score, fy + 40, 10, '#9fb0ba', 'right');
+  text(ctx, 'BEST', cols.best, fy + 40, 10, '#9fb0ba', 'right');
+  text(ctx, 'Δ', cols.delta, fy + 40, 10, '#9fb0ba', 'right');
+  text(ctx, 'PTS', cols.pts, fy + 40, 10, '#9fb0ba', 'right');
   const all = run.figureIds;
-  const rowH = Math.min(42, 214 / Math.max(all.length, 1));
+  const rowH = Math.min(28, 150 / Math.max(all.length, 1));
   all.forEach((id, i) => {
-    const y = 176 + i * rowH;
+    const y = fy + 58 + i * rowH;
     const x = res[i];
     const hot = i === pick;
-    if (hot) { ctx.fillStyle = 'rgba(255,194,61,0.18)'; ctx.fillRect(fx + 4, y - rowH / 2 + 1, fw - 8, rowH - 2); }
+    if (hot) { ctx.fillStyle = 'rgba(255,194,61,0.2)'; ctx.fillRect(fx + 4, y - rowH / 2 + 1, fw - 8, rowH - 2); }
     const prev = before[id];
     const dim = !x;
-    text(ctx, `${i + 1}. ${(x?.name ?? FIGURES[id].name).toUpperCase()}`, cols.name, y, 13, dim ? '#7d8a92' : '#fff');
+    text(ctx, `${i + 1}. ${(x?.name ?? FIGURES[id].name).toUpperCase()}`, cols.name, y, 12, dim ? '#7d8a92' : '#fff');
     // Bar: this flight in gold, the previous best as a white tick.
-    ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(cols.bar, y - 4, 110, 8);
-    if (x) { ctx.fillStyle = x.voided || x.missed ? '#ff5a48' : GOLD; ctx.fillRect(cols.bar, y - 4, 110 * (x.final / 10), 8); }
-    if (prev != null) { ctx.fillStyle = '#fff'; ctx.fillRect(cols.bar + 110 * (prev / 10) - 1, y - 7, 2, 14); }
-    text(ctx, x ? x.final.toFixed(1) : '–', cols.score, y, 14, dim ? '#7d8a92' : GOLD, 'right');
-    text(ctx, prev != null ? prev.toFixed(1) : 'NEW', cols.best, y, 12, '#cfd9e0', 'right');
+    ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.fillRect(cols.bar, y - 4, 60, 8);
+    if (x) { ctx.fillStyle = x.voided || x.missed ? '#ff5a48' : GOLD; ctx.fillRect(cols.bar, y - 4, 60 * (x.final / 10), 8); }
+    if (prev != null) { ctx.fillStyle = '#fff'; ctx.fillRect(cols.bar + 60 * (prev / 10) - 1, y - 7, 2, 14); }
+    text(ctx, x ? x.final.toFixed(1) : '–', cols.score, y, 13, dim ? '#7d8a92' : GOLD, 'right');
+    text(ctx, prev != null ? prev.toFixed(1) : 'NEW', cols.best, y, 11, '#cfd9e0', 'right');
     const delta = x && prev != null ? x.final - prev : null;
-    text(ctx, delta == null ? (x ? 'FIRST' : '') : `${delta >= 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`, cols.delta, y, 12, delta == null ? '#9fe3ff' : delta >= 0 ? '#9fe3b0' : '#ff9c8f', 'right');
-    text(ctx, x ? `+${x.points}` : 'NOT FLOWN', cols.pts, y, 13, dim ? '#7d8a92' : '#fff', 'right');
+    text(ctx, delta == null ? (x ? 'FIRST' : '') : `${delta >= 0 ? '+' : '−'}${Math.abs(delta).toFixed(1)}`, cols.delta, y, 11, delta == null ? '#9fe3ff' : delta >= 0 ? '#9fe3b0' : '#ff9c8f', 'right');
+    text(ctx, x ? `+${x.points}` : '—', cols.pts, y, 12, dim ? '#7d8a92' : '#fff', 'right');
     if (x) regions.push({ x: fx + 4, y: y - rowH / 2, w: fw - 8, h: rowH, action: { type: 'pick', index: i } });
   });
-  // Best score and medal progress, anchored to the bottom of the card.
-  const by = 402;
-  ctx.fillStyle = 'rgba(255,255,255,0.06)'; ctx.fillRect(fx + 8, by - 8, fw - 16, 110);
-  text(ctx, 'BEST SCORE · MEDAL PROGRESS', fx + 16, by + 6, 13, GOLD);
+  // Best score and medal progress, at the foot of the card.
+  const by = fy + 214;
+  text(ctx, 'BEST SCORE · MEDAL PROGRESS', fx + 12, by, 12, GOLD);
   const prevBest = ui.before?.best ?? 0;
   const showBest = Math.max(prevBest, run.crashed ? 0 : s.total);
-  text(ctx, `SHOW BEST ${showBest}${!run.crashed && s.total > prevBest ? ' · NEW BEST' : ` · THIS FLIGHT ${s.total}`}`, fx + 16, by + 28, 13, !run.crashed && s.total > prevBest ? '#9fe3b0' : '#fff');
+  text(ctx, `SHOW BEST ${showBest}${!run.crashed && s.total > prevBest ? ' · NEW BEST' : ` · THIS FLIGHT ${s.total}`}`, fx + fw - 12, by, 12, !run.crashed && s.total > prevBest ? '#9fe3b0' : '#fff', 'right');
   const venueShows = run.show.venue.shows;
   const vWon = career ? venueShows.reduce((n, x) => n + (career.medals[x.id]?.length ?? 0), 0) : 0;
   const cWon = career ? medalCount(career) : 0;
@@ -440,33 +457,34 @@ export function drawDebrief(ctx, W, H, run, ui, freshMedals, career = null) {
     ['CAREER', cWon, ALL_SHOWS.length * MEDALS.length],
   ];
   progress.forEach(([label, got, of], i) => {
-    const y = by + 52 + i * 18;
-    text(ctx, label, fx + 16, y, 11, '#cfd9e0');
-    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(fx + 150, y - 4, 260, 8);
-    ctx.fillStyle = '#e8b331'; ctx.fillRect(fx + 150, y - 4, 260 * (got / of), 8);
-    text(ctx, `${got}/${of}`, fx + fw - 16, y, 12, '#fff', 'right');
+    const y = by + 20 + i * 18;
+    text(ctx, label, fx + 12, y, 11, '#cfd9e0');
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(fx + 130, y - 4, 210, 8);
+    ctx.fillStyle = '#e8b331'; ctx.fillRect(fx + 130, y - 4, 210 * (got / of), 8);
+    text(ctx, `${got}/${of}`, fx + fw - 12, y, 11, '#fff', 'right');
   });
 
   // Landing and totals.
-  card(ctx, fx, 520, fw, 160, false, 'landing');
+  const ly = 408;
+  card(ctx, fx, ly, fw, 162, false, 'landing');
   const L = s.landing;
-  text(ctx, `LANDING · ${L.grade} ${L.score.toFixed(1)}${s.deadStick ? ' · DEAD-STICK' : ''}`, fx + 16, 544, 18, L.grade === 'CRASH' ? '#ff5a48' : GOLD);
-  L.lines.slice(0, 5).forEach((l, i) => text(ctx, l, fx + 16, 570 + i * 21, 13, '#fff', 'left', 'normal'));
-  text(ctx, `FIGURES ${s.figurePoints}`, fx + fw - 16, 570, 14, '#fff', 'right');
-  text(ctx, `SEQUENCE BONUS +${s.bonus}`, fx + fw - 16, 592, 14, s.bonus ? '#9fe3b0' : '#ff9c8f', 'right');
-  text(ctx, `LANDING +${s.landingPts}`, fx + fw - 16, 614, 14, '#fff', 'right');
-  if (s.ribbons) text(ctx, `RIBBONS CUT ${s.ribbons}`, fx + fw - 16, 636, 14, '#9fe3b0', 'right');
+  text(ctx, `LANDING · ${L.grade} ${L.score.toFixed(1)}${s.deadStick ? ' · DEAD-STICK' : ''}`, fx + 12, ly + 20, 16, L.grade === 'CRASH' ? '#ff5a48' : GOLD);
+  L.lines.slice(0, 5).forEach((l, i) => text(ctx, l, fx + 12, ly + 44 + i * 22, 12, '#fff', 'left', 'normal'));
+  text(ctx, `FIGURES ${s.figurePoints}`, fx + fw - 12, ly + 44, 13, '#fff', 'right');
+  text(ctx, `SEQUENCE BONUS +${s.bonus}`, fx + fw - 12, ly + 66, 13, s.bonus ? '#9fe3b0' : '#ff9c8f', 'right');
+  text(ctx, `LANDING +${s.landingPts}`, fx + fw - 12, ly + 88, 13, '#fff', 'right');
+  if (s.ribbons) text(ctx, `RIBBONS CUT ${s.ribbons}`, fx + fw - 12, ly + 110, 13, '#9fe3b0', 'right');
   // Medals won.
-  card(ctx, 20, 644, 720, 140, false, 'medals');
-  text(ctx, 'MEDALS', 36, 668, 18, GOLD);
+  card(ctx, 16, 690, 640, 94, false, 'medals');
+  text(ctx, 'MEDALS', 30, 710, 15, GOLD);
   MEDALS.forEach((m, i) => {
     const got = m.test(s);
-    medalIcon(ctx, 60 + i * 230, 720, 24, got, m.label[0]);
-    text(ctx, m.label, 92 + i * 230, 712, 15, got ? '#fff' : '#9fb0ba');
-    text(ctx, got ? (freshMedals.includes(m.id) ? 'NEW!' : 'WON') : 'MISSED', 92 + i * 230, 734, 13, got ? '#9fe3b0' : '#ff9c8f');
+    medalIcon(ctx, 48 + i * 206, 748, 20, got, m.label[0]);
+    text(ctx, m.label, 76 + i * 206, 740, 14, got ? '#fff' : '#9fb0ba');
+    text(ctx, got ? (freshMedals.includes(m.id) ? 'NEW!' : 'WON') : 'MISSED', 76 + i * 206, 760, 12, got ? '#9fe3b0' : '#ff9c8f');
   });
-  card(ctx, 1040, 700, 220, 70, true, 'button continue');
-  text(ctx, 'CONTINUE ▶', 1150, 735, 22, GOLD, 'center');
-  regions.push({ x: 1040, y: 700, w: 220, h: 70, action: { type: 'continue' } });
+  card(ctx, 1044, 704, 220, 70, true, 'button continue');
+  text(ctx, 'CONTINUE ▶', 1154, 739, 22, GOLD, 'center');
+  regions.push({ x: 1044, y: 704, w: 220, h: 70, action: { type: 'continue' } });
   return regions;
 }
