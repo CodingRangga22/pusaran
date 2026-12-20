@@ -1,11 +1,11 @@
 [
   {
     "name": "1-cover.jpg",
-    "query": "?shot=cover&seed=1&show=1&len=1&fig=0&at=0.45&cam=world&az=235&el=5&dist=24&fov=75.7&sx=640&sy=480"
+    "query": "?shot=cover&seed=2&show=5&len=2&fig=4&at=0.97&l1=1.5&slew=0.25&framed=24&cam=world&az=145&el=5&dist=400&fov=68&sx=590&sy=550&hero=12"
   },
   {
     "name": "2-decision.jpg",
-    "query": "?shot=decision&seed=1&hidecard=1&cam=orbit&yaw=0.7&pitch=0.15&dist=30&oy=-1.6"
+    "query": "?shot=decision&seed=1&show=16&dl=9&hidecard=1&cam=cockpit&tilt=14&hudmin=1"
   },
   {
     "name": "3-verdict.jpg",

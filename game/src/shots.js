@@ -9,27 +9,39 @@
 
 import { autopilotInput } from './autopilot.js';
 import { fromShow } from './display-box.js';
-import { DEG, MS_TO_KT, add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
+import { DEG, MS_TO_KT, clamp, add, addScaled, cross, lerpVec, normalize, scale, sub, v3 } from './vector-math.js';
 import { addProblem } from './ui-fit.js';
 import { projector, updateCamera } from './camera.js';
-import { tailPoint } from './render-aircraft.js';
+import { DRAW_SCALE, tailPoint } from './render-aircraft.js';
 import { AIRFRAMES } from './aircraft.js';
 import { MEDALS, REFITS, createCareer, refitsFor } from './career.js';
 import { FIGURES } from './figure-trace.js';
 import { ALL_SHOWS, PROGRAMME_LENGTHS, VENUES } from './shows.js';
 import { distanceToGate, stepRun } from './show-run.js';
+import { ribbonStrands } from './smoke-trail.js';
 
 const DT = 1 / 60;
+// The pilot the shot director flies with: &l1=G flies figures with the autopilot's precise
+// (L1) tracking at gain G, &slew=S limits throttle travel. Both default off.
+let PILOT = {};
 
 /**
  * A human hand on the stick: a fixed wobble on pitch and roll of size `slop` (0 = the
  * autopilot's own clean flying). The judges score what was flown, so a sloppier hand
  * earns real marks in the 8s instead of the autopilot's 10s.
  */
-function humanHand(run, input, slop, smokeOn = null) {
+function humanHand(run, input, slop, smokeOn = null, mem = {}) {
   // A pilot may put smoke on between figures (the S key) for the crowd: it costs oil and
   // scores nothing.
   if (smokeOn?.(run)) input = { ...input, smoke: true };
+  // &slew=S: a pilot who sets the power and leaves it, moving the throttle at most S per
+  // second, which is what the throttle & turn discipline pays for.
+  if (PILOT.slew) {
+    const want = input.controls.throttle;
+    mem.thr ??= want;
+    mem.thr += clamp(want - mem.thr, -PILOT.slew * DT, PILOT.slew * DT);
+    input = { ...input, controls: { ...input.controls, throttle: mem.thr } };
+  }
   if (!slop || run.phase !== 'figure' && run.phase !== 'transit') return input;
   const t = run.t, c = input.controls;
   const w = (a, b, ph) => Math.sin(t * a + ph) * 0.6 + Math.sin(t * b + ph * 1.7) * 0.4;
@@ -68,10 +80,10 @@ function wideTurn(fig, radius, side) {
 
 function advance(state, until, settleCamera = true, slop = 0, smokeOn = null, steer = null) {
   const run = state.run;
-  const mem = { steer };
+  const mem = { steer, precise: PILOT.l1 };
   let guard = 0;
   while (!run.done && !until(run) && guard++ < 200000) {
-    stepRun(run, humanHand(run, autopilotInput(run, mem), slop, smokeOn), DT);
+    stepRun(run, humanHand(run, autopilotInput(run, mem), slop, smokeOn, mem), DT);
     if (settleCamera) updateCamera(state.cam, run.flight, DT, run.t);
   }
   return run;
@@ -87,6 +99,7 @@ export function prepareShot(name, seed, k) {
   const q = new URLSearchParams(location.search);
   const num = (key, def) => (q.has(key) ? Number(q.get(key)) : def);
   const { state, ctx, W, H } = k;
+  PILOT = { l1: num('l1', 0), slew: num('slew', 0) };
 
   if (name === 'programme' || name === 'verdict') {
     // A career built from real autopilot runs of the first `flown` shows, then spent in the hangar.
@@ -230,6 +243,24 @@ export function prepareShot(name, seed, k) {
     cam.fov = num('fov', 62);
   }
 
+  // cam=cockpit: the pilot's own view, the head tipped down `tilt` degrees to take in the
+  // runway over the coaming; &hudmin=1 keeps the HUD to the flight instruments.
+  function cockpitIfAsked(run) {
+    if (q.get('cam') !== 'cockpit') return;
+    const c = state.cam;
+    c.mode = 'cockpit';
+    c.initialised = false;
+    updateCamera(c, run.flight, DT, run.t);
+    const t = num('tilt', 0) * DEG;
+    const fwd = normalize(sub(scale(c.fwd, Math.cos(t)), scale(c.up, Math.sin(t))));
+    const up = normalize(add(scale(c.up, Math.cos(t)), scale(c.fwd, Math.sin(t))));
+    c.fwd = fwd; c.up = up; c.right = normalize(cross(up, fwd));
+    if (q.has('fov')) c.fov = num('fov', 74);
+    run.hudMin = q.has('hudmin');
+    // The decision is the subject: no fading banner from the figure before over the glass.
+    if (run.hudMin) run.callouts = [];
+  }
+
   if (name === 'decision') {
     const showIndex = num('show', 1);
     k.startShow(showIndex, 1, seed);
@@ -237,6 +268,7 @@ export function prepareShot(name, seed, k) {
     // The decision box is the subject: hide the trace card that would cover the aircraft.
     if (q.has('hidecard')) run.lastResultAt = -99;
     orbitIfAsked(run);
+    cockpitIfAsked(run);
     k.renderFlying(run, state.scene, state.cam);
     assertGateSpeed(run);
     return;
@@ -278,16 +310,37 @@ export function prepareShot(name, seed, k) {
   // tools/keyboard-check.mjs flies all 24 with keys only, before every commit.
   run.strip = `${ALL_SHOWS.length} SHOWS · ${VENUES.length} VENUES · ${Object.keys(FIGURES).length} FIGURES · ${AIRFRAMES.length} AIRCRAFT · ${REFITS.length} REFITS · ${ALL_SHOWS.length * MEDALS.length} MEDALS · EVERY SHOW PROVEN FLYABLE`;
   run.ruleBand = true;
+  run.rivalNoMark = true;
   // nosmoke=1 renders the same frame without the ribbon, for the smoke-pixel check.
   run.noSmoke = q.has('nosmoke');
+  // &hero=K: the aircraft drawn K times its usual size, so it reads with the whole figure in frame.
+  if (q.has('hero')) run.hero = num('hero', 1);
   k.renderFlying(run, state.scene, state.cam);
   assertGateSpeed(run);
   // The tail's screen position, for the smoke-pixel check (tools/smoke-check.py).
   {
     window.__prev ??= {};
-    const t = projector(state.cam).project(tailPoint(run.flight, run.plane).pos);
+    const t = projector(state.cam).project(tailPoint(run.flight, run.plane, DRAW_SCALE * (run.hero ?? 1)).pos);
     if (t) window.__prev.tail = [Math.round(t.x), Math.round(t.y)];
     if (run.phase === 'figure' && run.live) Object.assign(window.__prev, { marks: run.live.marks, final: run.live.final });
+  }
+  // &framed=M: the whole painted figure (every point of this figure's smoke still visible)
+  // must sit inside the frame with M px to spare, or the shot fails.
+  if (q.has('framed') && !run.noSmoke) {
+    const P = projector(state.cam), m = num('framed', 0);
+    const since = run.phase === 'figure' ? run.t - run.figureStart + 0.5 : Infinity;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = 0;
+    for (const strand of ribbonStrands(run.smoke, run.t, run.windVec)) {
+      for (const p of strand) {
+        if (p.alpha < 0.03 || p.age > since) continue;
+        const s = P.project(p.pos);
+        if (!s) { behind++; continue; }
+        x0 = Math.min(x0, s.x); x1 = Math.max(x1, s.x); y0 = Math.min(y0, s.y); y1 = Math.max(y1, s.y);
+      }
+    }
+    const box = [x0, y0, x1, y1].map(Math.round);
+    window.__prev.trail = box;
+    if (behind || x0 < m || y0 < m || x1 > W - m || y1 > H - m) addProblem({ text: `trail ${box.join(',')}`, box: `frame less ${m} px`, why: behind ? 'trail behind the camera' : 'painted trail runs out of the frame', over: 0 });
   }
   void PROGRAMME_LENGTHS;
 }

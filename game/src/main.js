@@ -9,7 +9,8 @@ import { bankShow, buyRefit, choosePlane, createCareer, fittedRefits, isUnlocked
 import { RUNWAY } from './display-box.js';
 import { FIGURES, placeFigure } from './figure-trace.js';
 import { createInput, keyDown, keyUp, mouseDown, mouseMove, mouseUp, readControls, takeActions, wheel } from './input.js';
-import { drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights, tailPoint } from './render-aircraft.js';
+import { drawCockpit } from './render-cockpit.js';
+import { DRAW_SCALE, drawAircraft, drawAircraftShadow, drawLeadAircraft, drawNightLights, tailPoint } from './render-aircraft.js';
 import { PANEL_H, drawHud, hudPanels, setFigureTable } from './render-hud.js';
 import { drawCareerBoard, drawDebrief } from './render-screens.js';
 import { createScene, drawGate, drawGhostTrace, drawIdealTrace, drawRibbon, drawSmoke, drawWorld } from './render-world.js';
@@ -183,7 +184,9 @@ function flyStep() {
 export function renderFlying(run, scene, cam) {
   const P = projector(cam);
   drawWorld(ctx, P, scene, W, H);
-  drawAircraftShadow(ctx, P, run.flight, scene);
+  // run.hero (shot director only): draw the aircraft larger than life, smoke on its tail.
+  const S = DRAW_SCALE * (run.hero ?? 1);
+  drawAircraftShadow(ctx, P, run.flight, scene, S);
   const pins = [];
   const rings = [];
   let ghostAt = null;
@@ -227,10 +230,10 @@ export function renderFlying(run, scene, cam) {
   if (run.figure?.ribbon) drawRibbon(ctx, P, run.figure, run.ribbonCut, scene);
   const lead = leadPosition(run);
   if (lead) drawLeadAircraft(ctx, P, lead, scene, run.t);
-  if (!run.noSmoke) drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H), run.smokeOn && cam.mode !== 'cockpit' ? tailPoint(run.flight, run.plane) : null);
-  const plane = cam.mode !== 'cockpit' ? drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut) : null;
+  if (!run.noSmoke) drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H), run.smokeOn && cam.mode !== 'cockpit' ? tailPoint(run.flight, run.plane, S) : null);
+  const plane = cam.mode !== 'cockpit' ? drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut, S) : null;
   if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
-  if (cam.mode === 'cockpit') drawCockpitFrame();
+  if (cam.mode === 'cockpit') drawCockpit(ctx, W, H, P, scene, run, H - PANEL_H);
   const view = { pins, rings, plane, ghostAt, next: nextGateInfo(run), gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
   // Layout assert: the aircraft clear of every panel, tape and label, and inside the frame.
@@ -277,16 +280,6 @@ function nextGatePreview(run) {
   const key = `${run.show.id}:${run.figIndex}:${run.figureIds[run.figIndex + 1]}`;
   if (previewCache.key !== key) previewCache = { key, fig: placeFigure(run.figureIds[run.figIndex + 1], -run.figure.exitDir) };
   return previewCache.fig;
-}
-
-function drawCockpitFrame() {
-  ctx.strokeStyle = '#1b1d1f';
-  ctx.lineWidth = 26;
-  ctx.beginPath();
-  ctx.moveTo(150, H); ctx.quadraticCurveTo(170, 120, W / 2, 70); ctx.quadraticCurveTo(W - 170, 120, W - 150, H);
-  ctx.stroke();
-  ctx.lineWidth = 10;
-  ctx.beginPath(); ctx.moveTo(W / 2, 70); ctx.lineTo(W / 2, 140); ctx.stroke();
 }
 
 // ---------------------------------------------------------------- loop

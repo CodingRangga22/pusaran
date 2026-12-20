@@ -145,7 +145,30 @@ export function createScene(show, seed) {
     const a = rng.range(0, Math.PI * 2), e = Math.asin(rng.range(0.05, 1));
     return { d: v3(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e)), r: rng.range(0.6, 1.8), a: rng.range(0.4, 1) };
   }) : [];
-  return { show, light, T, coast, sunDir, fields, forests, objects, people, clouds, stars, lights, seed };
+  // Roads in the field grid's gaps (every third column, every fourth row) and lone trees
+  // along them, from their own stream so the rest of the scene stays as it was.
+  const rr = makeRng(hashSeed(seed, show.venue?.id ?? 'venue', 'roads'));
+  const onLand = (x, z) => z < coast(x) - 40 && !airfield(x, z) && !nearTown(x, z, 30);
+  const roads = [];
+  for (let x = -3900; x <= 3900; x += 900) {
+    for (let z = -3000; z < 1600; z += 130) if (onLand(x, z) && onLand(x, z + 130)) roads.push({ a: v3(x, 0.06, z), b: v3(x, 0.06, z + 130), w: 8 });
+  }
+  for (let z = -2480; z < 1600; z += 1040) {
+    for (let x = -4200; x < 4200; x += 150) if (onLand(x, z) && onLand(x + 150, z)) roads.push({ a: v3(x, 0.06, z), b: v3(x + 150, 0.06, z), w: 8 });
+  }
+  const trees = [];
+  for (const r of roads) {
+    const along = v3(r.b.x - r.a.x, 0, r.b.z - r.a.z);
+    const n = Math.hypot(along.x, along.z);
+    for (let t = 0; t < n; t += 26) {
+      if (!rr.chance(0.55)) continue;
+      const side = rr.chance(0.5) ? 1 : -1;
+      const ox = (-along.z / n) * side * (9 + rr.range(0, 4)), oz = (along.x / n) * side * (9 + rr.range(0, 4));
+      const x = r.a.x + (along.x / n) * t + ox, z = r.a.z + (along.z / n) * t + oz;
+      if (onLand(x, z)) trees.push({ x, z, h: rr.range(9, 15), r: rr.range(3.5, 6), tone: rr.range(0.8, 1.2) });
+    }
+  }
+  return { show, light, T, coast, sunDir, fields, forests, objects, people, clouds, stars, lights, seed, roads, trees };
 }
 
 // ---------------------------------------------------------------- sky and skyline
@@ -455,7 +478,11 @@ function drawGround(ctx, P, scene, hz) {
       }
     }
   }
+  drawFieldTexture(ctx, P, scene, fs, haze);
+  drawRoads(ctx, P, scene, haze);
   drawForests(ctx, P, scene);
+  drawTrees(ctx, P, scene, haze);
+  drawGlitter(ctx, P, scene);
   // Sun glint on the sea (moon path at night).
   const g = P.projectDir(normalize(v3(scene.sunDir.x, -scene.sunDir.y * 0.6, scene.sunDir.z)));
   if (g) {
@@ -468,26 +495,147 @@ function drawGround(ctx, P, scene, hz) {
     ctx.fill();
   }
   drawAirfield(ctx, P, scene);
-  // Depth haze: a band that thickens toward the horizon over land and sea.
+  // Depth haze in three bands, each reaching down to the ground it covers (8, 3.5 and
+  // 1.4 km out), stacked so the air is lightest at the horizon and clears toward the camera.
   if (hz) {
-    const grd = ctx.createLinearGradient(hz.mid.x, hz.mid.y, hz.mid.x + hz.nx * 260, hz.mid.y + hz.ny * 260);
     const k = 1 - 0.6 * (L.clear ?? 0); // a clear-air venue keeps its colour to the horizon
-    grd.addColorStop(0, css(haze, L.night ? 0.5 : 0.92 * k));
-    grd.addColorStop(0.18, css(haze, L.night ? 0.3 : 0.6 * k));
-    grd.addColorStop(0.5, css(haze, L.night ? 0.1 : 0.22 * k));
-    grd.addColorStop(1, css(haze, 0));
-    ctx.fillStyle = grd;
+    const h = Math.max(cam.y, 4);
     const ex = hz.B.x - hz.A.x, ey = hz.B.y - hz.A.y;
     const el = Math.hypot(ex, ey) || 1;
     const ux = (ex / el) * 4000, uy = (ey / el) * 4000;
-    ctx.beginPath();
-    ctx.moveTo(hz.mid.x - ux - hz.nx * 2, hz.mid.y - uy - hz.ny * 2);
-    ctx.lineTo(hz.mid.x + ux - hz.nx * 2, hz.mid.y + uy - hz.ny * 2);
-    ctx.lineTo(hz.mid.x + ux + hz.nx * 600, hz.mid.y + uy + hz.ny * 600);
-    ctx.lineTo(hz.mid.x - ux + hz.nx * 600, hz.mid.y - uy + hz.ny * 600);
-    ctx.closePath();
-    ctx.fill();
+    for (const [d, a] of [[8000, 0.5], [3500, 0.26], [1400, 0.14]]) {
+      const off = clamp((P.focal * h) / d, 10, 640);
+      const grd = ctx.createLinearGradient(hz.mid.x, hz.mid.y, hz.mid.x + hz.nx * off, hz.mid.y + hz.ny * off);
+      const top = L.night ? a * 0.45 : a * k;
+      grd.addColorStop(0, css(haze, top));
+      grd.addColorStop(0.7, css(haze, top * 0.75));
+      grd.addColorStop(1, css(haze, 0));
+      ctx.fillStyle = grd;
+      ctx.beginPath();
+      ctx.moveTo(hz.mid.x - ux - hz.nx * 2, hz.mid.y - uy - hz.ny * 2);
+      ctx.lineTo(hz.mid.x + ux - hz.nx * 2, hz.mid.y + uy - hz.ny * 2);
+      ctx.lineTo(hz.mid.x + ux + hz.nx * off, hz.mid.y + uy + hz.ny * off);
+      ctx.lineTo(hz.mid.x - ux + hz.nx * off, hz.mid.y - uy + hz.ny * off);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
+}
+
+/**
+ * Texture on the fields up close: mown stripes on the plain ones and a dark hedgerow along
+ * two edges, all laid in the ground plane so they converge toward the horizon.
+ */
+function drawFieldTexture(ctx, P, scene, fs, haze) {
+  if (scene.light.night) return;
+  for (const { f, d } of fs) {
+    if (d > 2600) continue;
+    const [p0, p1, p2, p3] = f.pts;
+    if (!f.rows) {
+      const n = 5;
+      for (let k = 0; k < n; k += 2) {
+        const t0 = k / n, t1 = (k + 1) / n;
+        const lerp = (a, b, t) => v3(a.x + (b.x - a.x) * t, 0.03, a.z + (b.z - a.z) * t);
+        fillPoly(ctx, P, [lerp(p0, p1, t0), lerp(p0, p1, t1), lerp(p3, p2, t1), lerp(p3, p2, t0)], hazed(mix(f.color, [235, 240, 190], 0.3), haze, d), 0.28);
+      }
+    }
+    const hedge = hazed(shade(f.color, 0.55), haze, d);
+    for (const [a, b] of [[p0, p1], [p1, p2]]) {
+      const nx = b.z - a.z, nz = -(b.x - a.x), l = Math.hypot(nx, nz) || 1;
+      const w = 3.5;
+      fillPoly(ctx, P, [v3(a.x, 0.04, a.z), v3(b.x, 0.04, b.z), v3(b.x + (nx / l) * w, 0.04, b.z + (nz / l) * w), v3(a.x + (nx / l) * w, 0.04, a.z + (nz / l) * w)], hedge, 0.8);
+    }
+  }
+}
+
+/** Country roads in the field grid: pale tracks with a darker verge, far first. */
+function drawRoads(ctx, P, scene, haze) {
+  const cam = P.cam.pos;
+  const L = scene.light;
+  const road = rgb(L.night ? '#3a3a36' : '#cbbf9e'), verge = rgb(L.night ? '#22261c' : '#6f7446');
+  const list = (scene.roads ?? []).map((r) => ({ r, d: Math.hypot((r.a.x + r.b.x) / 2 - cam.x, (r.a.z + r.b.z) / 2 - cam.z) })).filter((x) => x.d < 7000).sort((a, b) => b.d - a.d);
+  for (const { r, d } of list) {
+    const dx = r.b.x - r.a.x, dz = r.b.z - r.a.z, l = Math.hypot(dx, dz) || 1;
+    const nx = -dz / l, nz = dx / l;
+    const quad = (w, y) => [v3(r.a.x + nx * w, y, r.a.z + nz * w), v3(r.b.x + nx * w, y, r.b.z + nz * w), v3(r.b.x - nx * w, y, r.b.z - nz * w), v3(r.a.x - nx * w, y, r.a.z - nz * w)];
+    if (d < 2500) fillPoly(ctx, P, quad(r.w * 0.9, 0.05), hazed(verge, haze, d), 0.6);
+    fillPoly(ctx, P, quad(r.w * 0.5, 0.06), hazed(road, haze, d));
+  }
+}
+
+/** Lone trees along the roads, sized by distance, each with a soft shadow away from the sun. */
+function drawTrees(ctx, P, scene, haze) {
+  const cam = P.cam.pos;
+  const L = scene.light, s = scene.sunDir;
+  const leaf = rgb(L.night ? '#1a2216' : '#3f6a2c');
+  const k = L.night ? 0 : Math.min(2.2, 1 / Math.max(0.25, s.y));
+  const list = (scene.trees ?? []).map((t) => ({ t, d: Math.hypot(t.x - cam.x, t.z - cam.z) })).filter((x) => x.d < 3600).sort((a, b) => b.d - a.d);
+  for (const { t, d } of list) {
+    const base = P.project(v3(t.x, 0, t.z));
+    if (!base) continue;
+    const scale = P.focal / base.z;
+    const r = t.r * scale;
+    if (r < 0.5) continue;
+    if (k) {
+      // Soft shadow: a blurred ellipse on the ground, cast down-sun by the tree's height.
+      const sh = P.project(v3(t.x - s.x * k * t.h * 0.6, 0, t.z - s.z * k * t.h * 0.6));
+      if (sh) {
+        const sr = Math.max(1, r * 1.25);
+        const g = ctx.createRadialGradient(sh.x, sh.y, 0, sh.x, sh.y, sr);
+        g.addColorStop(0, 'rgba(18,30,14,0.38)');
+        g.addColorStop(1, 'rgba(18,30,14,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(sh.x, sh.y, sr, sr * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    const top = P.project(v3(t.x, t.h, t.z));
+    if (!top) continue;
+    if (r > 1.5) {
+      ctx.strokeStyle = css(hazed([84, 62, 40], haze, d));
+      ctx.lineWidth = Math.max(1, r * 0.22);
+      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(top.x, top.y + r * 0.6); ctx.stroke();
+    }
+    const dark = hazed(shade(leaf, 0.7 * t.tone), haze, d), light = hazed(mix(shade(leaf, 1.25 * t.tone), [217, 194, 122], 0.2 * L.warm), haze, d);
+    ctx.fillStyle = css(dark);
+    ctx.beginPath(); ctx.ellipse(top.x, top.y, r, r * 0.85, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = css(light);
+    ctx.beginPath(); ctx.ellipse(top.x - r * 0.25, top.y - r * 0.22, r * 0.62, r * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+/**
+ * Sun glitter: sparkles on the water wherever the sea mirrors the sun into the camera,
+ * scattered by the waves, so a bright broken path runs from under the sun toward the viewer.
+ */
+function drawGlitter(ctx, P, scene) {
+  const s = scene.sunDir, cam = P.cam.pos, L = scene.light;
+  if (s.y <= 0.01 || cam.y < 3) return;
+  const rng = makeRng(hashSeed(scene.seed, 'glitter'));
+  const az = Math.atan2(s.x, s.z);
+  const sigma = 0.09; // wave slope spread, radians
+  // Lit paint stays under the frame's brightest white (the smoke at the tail).
+  const col = L.night ? [205, 214, 250] : [250, 232, 196];
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 2600; i++) {
+    const a = az + (rng.next() - 0.5) * 0.9;
+    const dist = 30 * Math.pow(400, rng.next());
+    const tw = rng.next();
+    const x = cam.x + Math.sin(a) * dist, z = cam.z + Math.cos(a) * dist;
+    if (z < scene.coast(x) + 10) continue;
+    const vx = x - cam.x, vy = -cam.y, vz = z - cam.z, vl = Math.hypot(vx, vy, vz);
+    const c = (vx * s.x - vy * s.y + vz * s.z) / vl; // the view ray mirrored, against the sun
+    const ang = Math.acos(clamp(c, -1, 1));
+    const g = Math.exp(-(ang * ang) / (2 * sigma * sigma));
+    if (g < 0.05) continue;
+    const p = P.project(v3(x, 0, z));
+    if (!p) continue;
+    const len = clamp((6 * P.focal) / p.z, 1.2, 16);
+    ctx.strokeStyle = css(col, Math.min(0.92, g * (0.3 + 0.7 * tw)));
+    ctx.lineWidth = clamp((1.1 * P.focal) / p.z, 0.8, 2.6);
+    ctx.beginPath(); ctx.moveTo(p.x - len / 2, p.y); ctx.lineTo(p.x + len / 2, p.y); ctx.stroke();
+  }
+  ctx.restore();
 }
 
 /** Forest patches: a dark canopy with a stipple of sunlit and shaded crowns up close. */
@@ -643,7 +791,11 @@ function groundShadow(ctx, P, scene, c, hx, hz, h, rot, dist) {
     }
     hull.push(p);
   }
+  // Soft-edged: blurred more the nearer it is.
+  ctx.save();
+  ctx.filter = `blur(${clamp(500 / dist, 0.4, 3).toFixed(1)}px)`;
   fillPoly(ctx, P, hull.map(([x, z]) => v3(x, 0.08, z)), [24, 30, 22], 0.32);
+  ctx.restore();
 }
 
 function box(ctx, P, scene, c, w, d, h, color, dist, roof, roofColor = '#7f8a8f') {

@@ -176,16 +176,15 @@ function headingRibbon(ctx, cx, y, w, hdg, inset = false) {
   text(ctx, String(Math.round(hdg) % 360).padStart(3, '0') + '°', cx, ry + 18, 26, PAPER, 'center');
 }
 
-/** The game's rule, full width under the heading ribbon, in two lines of plain words. */
-export const RULE_LINES = ['FLY THE FIGURE · THE SMOKE YOU LEAVE IS THE ONLY SCORE', 'THE JUDGES MARK THE SHAPE, NOT YOU'];
+/** The game's rule, full width under the heading ribbon, in one line of plain words. */
+export const RULE_LINES = ['FLY THE FIGURE · THE SMOKE YOU LEAVE IS THE ONLY SCORE'];
 function ruleBand(ctx, W, y, h) {
   ctx.fillStyle = 'rgba(26,18,12,0.92)';
   ctx.fillRect(0, y, W, h);
   ctx.fillStyle = GOLD;
   ctx.fillRect(0, y, W, 2); ctx.fillRect(0, y + h - 2, W, 2);
   registerBox('rule band', 0, y, W, h);
-  text(ctx, RULE_LINES[0], W / 2, y + h * 0.3, 29, GOLD, 'center');
-  text(ctx, RULE_LINES[1], W / 2, y + h * 0.72, 27, PAPER, 'center');
+  text(ctx, RULE_LINES[0], W / 2, y + h / 2 + 1, 28, GOLD, 'center');
 }
 
 /**
@@ -194,7 +193,7 @@ function ruleBand(ctx, W, y, h) {
  */
 function hudLayout(run, W, H) {
   const band = Boolean(run.ruleBand);
-  const top = band ? 108 : 0;
+  const top = band ? 80 : 0;
   const colW = 268, rx = W - colW - 12;
   const oh = 30 + run.figureIds.length * 26 + 34;
   const rh = 96 + PARTS.length * 22 - 4;
@@ -204,7 +203,7 @@ function hudLayout(run, W, H) {
   const res = 96 + top;
   return {
     band, top, colW, rx, oh, rh, mapH,
-    ribbonY: band ? 4 : 8, bandY: 48, bandH: 62,
+    ribbonY: band ? 4 : 8, bandY: 48, bandH: 38,
     showY: 12 + top, objY: 108 + top, rivalY: ry, discY: dy, radioY: Math.max(dy + DISC_H + 8, H - PANEL_H - 100),
     judgesY: 12 + top, resY: res, mapY: res + rh + 8, windY: res + rh + 16 + mapH, nextY: res + rh + 90 + mapH,
   };
@@ -379,7 +378,7 @@ function calloutBanner(run, W) {
   const age = run.t - c.t;
   const alpha = clamp(Math.min(age * 6, (c.life - age) * 2), 0, 1);
   if (alpha <= 0) return null;
-  if (run.ruleBand) return { c, alpha, x: W / 2 - 230, y: 116, w: 460, h: c.sub ? 80 : 56, ty: 142, size: 40, sub: 18 };
+  if (run.ruleBand) return { c, alpha, x: W / 2 - 230, y: 92, w: 460, h: c.sub ? 80 : 56, ty: 118, size: 40, sub: 18 };
   return { c, alpha, x: W / 2 - 330, y: 128 - 34, w: 660, h: c.sub ? 92 : 68, ty: 128, size: 48, sub: 20 };
 }
 
@@ -511,7 +510,8 @@ function rivalBox(ctx, run, x, y, w) {
     ctx.setLineDash([7, 5]); ctx.strokeStyle = 'rgba(120,170,255,0.95)'; ctx.lineWidth = 2.4;
     ctx.beginPath(); ctx.moveTo(tx, y + 53); ctx.lineTo(tx + 22, y + 53); ctx.stroke();
     ctx.restore();
-    text(ctx, `${rv.name}'S BEST ${rf.final.toFixed(1)} · DASHED LINE`, tx + 28, y + 53, 12, '#9cc2ff');
+    // run.rivalNoMark (cover): name the line without the rival's mark.
+    text(ctx, run.rivalNoMark ? `${rv.name}'S BEST LINE · DASHED` : `${rv.name}'S BEST ${rf.final.toFixed(1)} · DASHED LINE`, tx + 28, y + 53, 12, '#9cc2ff');
   } else {
     text(ctx, `BEST RUN ${rv.total} PTS`, tx, y + 53, 11, '#b8c4cc', 'left', 'bold');
   }
@@ -701,7 +701,7 @@ export function drawHud(ctx, run, W, H, view) {
     // A pin label never sits on the verdict card: the card wins for its few seconds.
     if (card && p.at && p.at.x + 120 > card.x0 && p.at.x - 120 < card.x1 && p.at.y > card.y0 && p.at.y - 80 < card.y1) continue;
     const keep = [...(view.rings ?? []), ...(view.plane ? [view.plane] : [])];
-    if (run.ruleBand) keep.push({ x: 0, y: 0, w: W, h: 112 });
+    if (run.ruleBand) keep.push({ x: 0, y: 0, w: W, h: 88 });
     pinLabel(ctx, p.at, p.lines, p.color, W, banner, placed, keep);
   }
   const L = hudLayout(run, W, H);
@@ -727,16 +727,19 @@ export function drawHud(ctx, run, W, H, view) {
   }
 
   const { colW, rx } = L;
-  showCard(ctx, run, 12, L.showY, colW);
-  objectives(ctx, run, 12, L.objY, colW);
-  rivalBox(ctx, run, 12, L.rivalY, colW);
-  disciplineBox(ctx, run, 12, L.discY, colW);
-  radioBox(ctx, run, 12, L.radioY, colW);
-  judgesRow(ctx, run, rx, L.judgesY, colW);
-  resources(ctx, run, rx, L.resY, colW);
-  boxMap(ctx, run, rx, L.mapY, colW, L.mapH);
-  windBlock(ctx, run, rx, L.windY, colW);
-  nextGateBox(ctx, run, rx, L.nextY, colW, view.next);
+  // run.hudMin (the cockpit shot): flight instruments only, the canopy clear at both sides.
+  if (!run.hudMin) {
+    showCard(ctx, run, 12, L.showY, colW);
+    objectives(ctx, run, 12, L.objY, colW);
+    rivalBox(ctx, run, 12, L.rivalY, colW);
+    disciplineBox(ctx, run, 12, L.discY, colW);
+    radioBox(ctx, run, 12, L.radioY, colW);
+    judgesRow(ctx, run, rx, L.judgesY, colW);
+    resources(ctx, run, rx, L.resY, colW);
+    boxMap(ctx, run, rx, L.mapY, colW, L.mapH);
+    windBlock(ctx, run, rx, L.windY, colW);
+    nextGateBox(ctx, run, rx, L.nextY, colW, view.next);
+  }
   verdictCard(ctx, run, W);
   callouts(ctx, run, W);
   const dbox = decisionBox(ctx, run, W, H);

@@ -339,6 +339,9 @@ export function drawAircraftShadow(ctx, P, f, scene, S = DRAW_SCALE) {
   if (!sp) return;
   const a = clamp(0.42 - f.pos.y / 1400, 0.08, 0.42);
   ctx.save();
+  // The sun is a disc, not a point: the higher the aircraft, the softer its shadow's edge.
+  const near = P.project(g);
+  ctx.filter = `blur(${clamp((f.pos.y / 40) * (near ? Math.min(1, 300 / near.z) : 1), 0.8, 5).toFixed(1)}px)`;
   for (const [lw, alpha] of [[6, a * 0.35], [0, a]]) {
     ctx.fillStyle = `rgba(20,22,26,${alpha})`;
     ctx.strokeStyle = `rgba(20,22,26,${alpha})`;

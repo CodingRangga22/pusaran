@@ -27,6 +27,25 @@ function centroid(points) {
   return { u: c.u / n, v: c.v / n, w: c.w / n };
 }
 
+/**
+ * The centre of a line as drawn, each stretch weighted by its length: smoke laid slowly over
+ * the top of a loop is denser in time but no heavier on the page, so it must not pull the
+ * judges' alignment toward it.
+ */
+function lineCentroid(points) {
+  if (points.length < 2) return centroid(points);
+  const c = { u: 0, v: 0, w: 0 };
+  let total = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    const l = Math.hypot(b.u - a.u, b.v - a.v, b.w - a.w);
+    c.u += l * (a.u + b.u) / 2; c.v += l * (a.v + b.v) / 2; c.w += l * (a.w + b.w) / 2;
+    total += l;
+  }
+  if (total < 1e-6) return centroid(points);
+  return { u: c.u / total, v: c.v / total, w: c.w / total };
+}
+
 function extent(points) {
   let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
   for (const p of points) { a = Math.min(a, p.u); b = Math.max(b, p.u); c = Math.min(c, p.v); d = Math.max(d, p.v); }
@@ -71,7 +90,7 @@ export function scoreFigure(figure, record, gatePass, seed) {
   let shapeQ = 0, sizeQ = 0, centreQ = 0, axisQ = 0, coverQ = 0;
   let drift = 0, du = 0, ratio = 0, chamfer = 0;
   if (smoked.length >= 6) {
-    const ci = centroid(ideal), cf = centroid(smoked);
+    const ci = lineCentroid(ideal), cf = lineCentroid(smoked);
     const shift = { u: cf.u - ci.u, v: cf.v - ci.v, w: cf.w - ci.w };
     const aligned = smoked.map((s) => ({ u: s.u - shift.u, v: s.v - shift.v, w: s.w - shift.w }));
     let sum = 0, covered = 0;

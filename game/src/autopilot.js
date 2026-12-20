@@ -65,7 +65,15 @@ export function autopilotInput(run, memory = {}) {
 
   // Desired acceleration: turn the velocity towards the target at the current speed.
   const k = 1.5;
-  const aDes = scale(sub(scale(d, gs), f.vel), k);
+  // memory.precise: the L1 law (a = 2 V^2 sin(eta) / L), which holds a circle of any radius
+  // larger than half the lookahead, where plain pursuit cuts every loop short.
+  let aDes = scale(sub(scale(d, gs), f.vel), k);
+  if (memory.precise && g.figure) {
+    const side = reject(d, vHat);
+    const s = dot(d, vHat) > 0 ? length(side) : 1;
+    const L = Math.max(length(sub(target, f.pos)), 1);
+    aDes = add(scale(normalize(side), (memory.precise * gs * gs * s) / L), scale(vHat, k * gs * (dot(d, vHat) - 1)));
+  }
   const aAero = add(aDes, v3(0, GRAVITY, 0));
   const aPerp = reject(aAero, vHat);
   const need = length(aPerp);
