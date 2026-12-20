@@ -43,7 +43,7 @@ export function ageSmoke(smoke, t) {
 
 /**
  * The ribbon as continuous strands for drawing: each strand is a list of
- * {pos, width, alpha, age}, oldest first, freshest (at the nozzle) last. It follows the
+ * {pos, width, alpha, age, born}, oldest first, freshest (at the nozzle) last. It follows the
  * flown path (the wind only nudges it), is widest and opaque at the tail and narrows and
  * fades to nothing as it ages.
  */
@@ -59,7 +59,7 @@ export function ribbonStrands(smoke, t, wind) {
     // the band still narrows away from the tail (drawSmoke never lets it widen going back).
     const width = BIRTH_WIDTH * (1 + age / 8);
     const alpha = clamp(1 - age / FADE, 0, 1) ** 1.2;
-    cur.push({ pos, width, alpha, age });
+    cur.push({ pos, width, alpha, age, born: q.born });
   }
   // The oldest end of every strand thins and fades to nothing instead of stopping square.
   for (const s of strands) {

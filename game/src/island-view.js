@@ -7,7 +7,7 @@
 import { createCamera, projector } from './camera.js';
 import { fromShow } from './display-box.js';
 import { DRAW_SCALE, drawAircraft, drawAircraftShadow } from './render-aircraft.js';
-import { createScene, drawWorld } from './render-world.js';
+import { createScene, drawSmoke, drawWorld } from './render-world.js';
 import { DEG, add, cross, normalize, scale, sub, v3 } from './vector-math.js';
 
 /**
@@ -96,7 +96,9 @@ export function drawBoardIsland(ctx, W, H, show, plane, t = 0) {
   const P = projector(cam);
   drawWorld(ctx, P, scene, W, H);
   drawAircraftShadow(ctx, P, flight, scene, DRAW_SCALE * 9);
-  ribbon3d(ctx, P, trail, 12);
+  // The same puff smoke the show draws: point k back along the circle is k x 0.375 s old.
+  const strand = trail.map((pos, i) => ({ pos, age: (trail.length - 1 - i) * 0.375, born: t - (trail.length - 1 - i) * 0.375 }));
+  drawSmoke(ctx, P, [strand], scene);
   return drawAircraft(ctx, P, flight, plane, scene, t, false, DRAW_SCALE * 9);
 }
 

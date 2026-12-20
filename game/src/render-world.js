@@ -1170,25 +1170,58 @@ export function drawRibbon(ctx, P, figure, cut, scene) {
 }
 
 let smokeLayer = null;
+let shadeLayer = null;
 
 /**
- * The smoke ribbon, stroked: each strand is a path through its recorded trail points with
- * round joins and round caps, 26 px wide at its newest end tapering to 4 px at its oldest,
- * near-white warm (#FFF6EC), alpha 0.95 at the newest end falling to 0 at the oldest. A strand
- * from an earlier figure keeps that profile, scaled down as it ages. While smoke is on, the
- * newest strand's last point is the drawn tail itself, so there is never a gap between the
- * aircraft and its smoke. Drawn into the world, above the terrain; clipped away from the HUD
+ * Display smoke as soft puffs, not a stroke. Every puff is one pre-rendered sprite (white
+ * #FFF8F0, solid over the inner 45% of its radius, falling to clear at the rim), drawn with
+ * drawImage, scaled and turned along the path; no gradient is built per frame.
+ * Puffs sit 0.8 r / 2 apart along the screen path (two to a segment one radius long).
+ * Along the trail, age a runs from 0 at the tail to 1 at the oldest end: radius 7 -> 34 px,
+ * alpha 0.95 (1 - a)^0.6. Smooth noise pushes each puff across the path by up to 11 px x a
+ * and varies its radius +-15%, so the line is crisp at the aircraft and wanders and frays as it
+ * ages. The same puffs, tinted warm grey, go 3 px down-sun at 0.22 alpha under the white for a shaded
+ * underside; over the oldest 20% every third puff is dropped and alpha halved again, so the
+ * end breaks into wisps. The figure being scored always spans the newest 40% of a, where the
+ * puffs stay tight and dense so its shape reads at 250 px.
+ */
+export const SMOKE = {
+  r0: 7, r1: 34, alpha: 0.95, power: 0.6, wander: 11, ragged: 0.15, perSeg: 2,
+  color: '#FFF8F0', shadow: '#E6D9CB', shadowAlpha: 0.22, shadowPx: 3, wisps: 0.8, figure: 0.4, hotPx: 36,
+};
+
+const SPRITE_R = 64;
+let sprite = null;
+/** The one puff sprite, rendered once. */
+function puffSprite() {
+  if (sprite) return sprite;
+  const s = SPRITE_R * 2;
+  sprite = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(s, s) : Object.assign(document.createElement('canvas'), { width: s, height: s });
+  const g = sprite.getContext('2d');
+  const grd = g.createRadialGradient(SPRITE_R, SPRITE_R, 0, SPRITE_R, SPRITE_R, SPRITE_R);
+  const [r, gr, b] = rgb(SMOKE.color);
+  // Solid core over the inner 45%, then an eased fall to nothing at the rim.
+  for (let k = 0; k <= 12; k++) {
+    const t = k / 12;
+    const edge = t <= 0.45 ? 1 : (1 - (t - 0.45) / 0.55) ** 1.8;
+    grd.addColorStop(t, `rgba(${r},${gr},${b},${edge.toFixed(3)})`);
+  }
+  g.fillStyle = grd;
+  g.fillRect(0, 0, s, s);
+  return sprite;
+}
+
+/** Smooth noise in [-1, 1]: three incommensurate sines, steady from frame to frame. */
+const noise = (x) => 0.5 * Math.sin(x * 1.7) + 0.3 * Math.sin(x * 3.1 + 1.3) + 0.2 * Math.sin(x * 5.3 + 0.7);
+
+/**
+ * `hold` (seconds): smoke younger than this belongs to the figure still being scored; it is
+ * mapped onto the newest 40% of the trail's age, the rest of the trail onto the older 60%.
+ * `tail`: the drawn tail while smoke is on, so the newest strand ends exactly there.
+ * Drawn into the world, above the terrain and under the aircraft; clipped away from the HUD
  * panels in `clip`, which are drawn over it.
  */
-export const RIBBON = { tailPx: 26, endPx: 4, tailAlpha: 0.95, color: [255, 246, 236], hotPx: 36, holdPx: 15, holdAlpha: 0.8 };
-/**
- * `hold` (seconds): smoke younger than this belongs to the figure still being scored. It keeps
- * at least RIBBON.holdAlpha opacity and holdPx width the whole way round; only what is older
- * than the figure tapers and fades.
- */
 export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null, hold = 0) {
-  const night = Boolean(scene.light.night);
-  const color = night ? [255, 236, 214] : RIBBON.color;
   strands = strands.map((s) => s.slice());
   if (tail) {
     // The strand still being laid: drop what the sim laid ahead of the tail, end on the tail.
@@ -1196,15 +1229,84 @@ export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null, hold =
     if (!s || s[s.length - 1].age > 0.6) { s = []; strands.push(s); }
     const ahead = (q) => (q.pos.x - tail.pos.x) * tail.fwd.x + (q.pos.y - tail.pos.y) * tail.fwd.y + (q.pos.z - tail.pos.z) * tail.fwd.z > -0.5;
     while (s.length && ahead(s[s.length - 1])) s.pop();
-    s.push({ pos: tail.pos, width: 0, alpha: 1, age: 0, tail: true });
+    const born = s.length ? s[s.length - 1].born + s[s.length - 1].age : 0;
+    s.push({ pos: tail.pos, width: 0, alpha: 1, age: 0, born, tail: true });
   }
   const W = ctx.canvas.width, H = ctx.canvas.height;
   if (!smokeLayer || smokeLayer.width !== W || smokeLayer.height !== H) {
     smokeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+    shadeLayer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
   }
+  const img = puffSprite();
+  // Age across the whole trail: the scored figure on [0, 0.4], older smoke on [0.4, 1].
+  let oldest = 0;
+  for (const s of strands) for (const q of s) oldest = Math.max(oldest, q.age);
+  const ageOf = (age) => {
+    if (hold > 0 && oldest > hold) return age <= hold ? SMOKE.figure * (age / hold) : SMOKE.figure + (1 - SMOKE.figure) * ((age - hold) / (oldest - hold));
+    return oldest > 0 ? age / oldest : 0;
+  };
+  // Puffs: walk each projected strand and lay a puff every 0.8 r / perSeg px of path, so a
+  // segment one radius long holds perSeg overlapping puffs and the core never shows a gap.
+  const puffs = [];
+  const step = (a) => (0.8 * (SMOKE.r0 + (SMOKE.r1 - SMOKE.r0) * a)) / SMOKE.perSeg;
+  for (const strand of strands) {
+    const n = strand.length;
+    if (n < 2) continue;
+    const fade = strand[n - 1].tail ? 1 : clamp(1 - strand[n - 1].age / 60, 0, 1) ** 1.2;
+    if (fade <= 0.01) continue;
+    const hot = Boolean(strand[n - 1].tail);
+    let prev = null, next = 0, k = 0; // next: path px from prev to the next puff
+    for (let i = 0; i < n; i++) {
+      const q = strand[i];
+      const p = P.project(q.pos);
+      if (!p || p.z < 1) { prev = null; next = 0; continue; }
+      if (prev && i < n - 1 && Math.hypot(p.x - prev.x, p.y - prev.y) < 2) continue;
+      const cur = { x: p.x, y: p.y, z: p.z, a: ageOf(q.age), born: q.born ?? 0 };
+      if (prev) {
+        const dx = cur.x - prev.x, dy = cur.y - prev.y, len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len, ang = Math.atan2(dy, dx);
+        let d = next;
+        while (d <= len) {
+          const t = d / len;
+          const a = prev.a + (cur.a - prev.a) * t;
+          const nz = noise((prev.born + (cur.born - prev.born) * t) * 2.3);
+          const r = (SMOKE.r0 + (SMOKE.r1 - SMOKE.r0) * a) * (1 + SMOKE.ragged * nz) * (0.35 + 0.65 * fade);
+          let alpha = SMOKE.alpha * (1 - a) ** SMOKE.power * fade * smoothstep(3, 12, prev.z + (cur.z - prev.z) * t);
+          d += step(a);
+          k++;
+          if (a > SMOKE.wisps) { if (k % 3 === 2) continue; alpha *= 0.5; }
+          if (alpha < 0.01) continue;
+          const off = nz * SMOKE.wander * a;
+          puffs.push({ x: prev.x + dx * t + nx * off, y: prev.y + dy * t + ny * off, r, alpha, ang, hot });
+        }
+        next = d - len;
+      }
+      prev = cur;
+    }
+  }
+  if (!puffs.length) return;
+  // The nozzle's last few px are white-hot: the freshest smoke is the brightest thing.
+  if (tail) {
+    let back = 0;
+    for (let i = puffs.length - 1; i > 0 && back < SMOKE.hotPx && puffs[i].hot; i--) {
+      puffs[i].heat = 1 - back / SMOKE.hotPx;
+      back += Math.hypot(puffs[i].x - puffs[i - 1].x, puffs[i].y - puffs[i - 1].y);
+    }
+  }
+  // Down-sun on screen: the sun's direction, reversed, projected at the newest smoke.
+  let sx = 0, sy = SMOKE.shadowPx;
+  const last = strands.findLast((st) => st.length);
+  const at = tail ? tail.pos : last[last.length - 1].pos;
+  const c = P.project(at);
+  const d = c && P.project({ x: at.x - scene.sunDir.x * 20, y: at.y - scene.sunDir.y * 20, z: at.z - scene.sunDir.z * 20 });
+  if (c && d) { const l = Math.hypot(d.x - c.x, d.y - c.y); if (l > 0.5) { sx = ((d.x - c.x) / l) * SMOKE.shadowPx; sy = ((d.y - c.y) / l) * SMOKE.shadowPx; } }
   const sc = smokeLayer.getContext('2d');
-  sc.lineCap = 'round';
-  sc.lineJoin = 'round';
+  const stamp = (q, dx, dy, alpha) => {
+    sc.globalAlpha = Math.min(1, alpha);
+    sc.setTransform(Math.cos(q.ang), Math.sin(q.ang), -Math.sin(q.ang), Math.cos(q.ang), q.x + dx, q.y + dy);
+    const s = q.r / SPRITE_R;
+    sc.drawImage(img, -q.r * 1.15, -q.r, 2 * SPRITE_R * s * 1.15, 2 * SPRITE_R * s);
+  };
   ctx.save();
   if (clip.length) {
     ctx.beginPath();
@@ -1212,75 +1314,28 @@ export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null, hold =
     for (const r of clip) { ctx.moveTo(r.x, r.y); ctx.lineTo(r.x, r.y + r.h); ctx.lineTo(r.x + r.w, r.y + r.h); ctx.lineTo(r.x + r.w, r.y); ctx.closePath(); }
     ctx.clip('evenodd');
   }
-  for (const strand of strands) {
-    if (strand.length < 2) continue;
-    const n = strand.length;
-    const fresh = strand[n - 1].age;
-    const fade = strand[n - 1].tail ? 1 : clamp(1 - fresh / 60, 0, 1) ** 1.2;
-    if (fade <= 0.01) continue;
-    // Project, keeping the position along the strand (0 oldest .. 1 newest); thin out points
-    // closer than 2 px on screen. Points behind the camera break the path.
-    const runs = [];
-    let cur = [];
-    // The first point of this strand laid during the scored figure (n when there is none).
-    let iB = n;
-    if (hold > 0) { iB = 0; while (iB < n && strand[iB].age > hold) iB++; }
-    const look = (i) => {
-      if (iB >= n) { const u = i / (n - 1); return [RIBBON.endPx + (RIBBON.tailPx - RIBBON.endPx) * u, RIBBON.tailAlpha * u ** 0.7]; }
-      if (i >= iB) { const u = n - 1 > iB ? (i - iB) / (n - 1 - iB) : 1; return [RIBBON.holdPx + (RIBBON.tailPx - RIBBON.holdPx) * u, RIBBON.holdAlpha + (RIBBON.tailAlpha - RIBBON.holdAlpha) * u]; }
-      const u = i / iB;
-      return [RIBBON.endPx + (RIBBON.holdPx - RIBBON.endPx) * u, RIBBON.holdAlpha * u ** 0.7];
-    };
-    for (let i = 0; i < n; i++) {
-      const p = P.project(strand[i].pos);
-      if (!p || p.z < 1) { if (cur.length > 1) runs.push(cur); cur = []; continue; }
-      const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
-      const last = cur[cur.length - 1];
-      if (last && i < n - 1 && Math.hypot(p.x - last.x, p.y - last.y) < 2) continue;
-      const [w, a] = look(i);
-      cur.push({ x: p.x, y: p.y, w: w * (0.35 + 0.65 * fade), a: a * fade * near });
-    }
-    if (cur.length > 1) runs.push(cur);
-    if (!runs.length) continue;
-    // Split long segments into short ones, so width, alpha and the hot core vary smoothly.
-    for (let k = 0; k < runs.length; k++) {
-      const r = runs[k], out = [r[0]];
-      for (let i = 1; i < r.length; i++) {
-        const A = r[i - 1], B = r[i], m = Math.ceil(Math.hypot(B.x - A.x, B.y - A.y) / 6);
-        for (let j = 1; j <= m; j++) { const t = j / m; out.push({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t, w: A.w + (B.w - A.w) * t, a: A.a + (B.a - A.a) * t }); }
-      }
-      runs[k] = out;
-    }
-    sc.clearRect(0, 0, W, H);
-    const live = strand[n - 1].tail;
-    for (const r of runs) {
-      // The last few px at the nozzle are white-hot: the freshest smoke is the brightest thing.
-      let back = 0;
-      for (let i = r.length - 1; i >= 0; i--) { r[i].hot = live ? clamp(1 - back / RIBBON.hotPx, 0, 1) : 0; if (i) back += Math.hypot(r[i].x - r[i - 1].x, r[i].y - r[i - 1].y); }
-      // Oldest to newest, one stroked path per stretch of equal width, alpha and heat. Inside a
-      // stretch the joins are round; stretches meet end to end with butt caps, so no two strokes
-      // overlap and nothing stacks into beads. The two ends of the ribbon get round caps.
-      const key = (q) => `${Math.round(q.w * 2)}|${Math.round(q.a * 64)}|${Math.round(q.hot * 16)}`;
-      let i = 1;
-      while (i < r.length) {
-        const k = key(r[i]);
-        let j = i;
-        while (j + 1 < r.length && key(r[j + 1]) === k) j++;
-        const B = r[j];
-        if (B.a >= 0.004) {
-          sc.lineWidth = B.w;
-          sc.lineCap = i === 1 || j === r.length - 1 ? 'round' : 'butt';
-          sc.strokeStyle = css(B.hot ? mix(color, [255, 255, 255], B.hot) : color, B.a);
-          sc.beginPath();
-          sc.moveTo(r[i - 1].x, r[i - 1].y);
-          for (let m = i; m <= j; m++) sc.lineTo(r[m].x, r[m].y);
-          sc.stroke();
-        }
-        i = j + 1;
-      }
-    }
-    ctx.drawImage(smokeLayer, 0, 0);
-  }
+  // White layer: every puff stamped once, then the hot nozzle added on top to pure white.
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalCompositeOperation = 'source-over';
+  sc.clearRect(0, 0, W, H);
+  for (const q of puffs) stamp(q, 0, 0, q.alpha);
+  sc.globalCompositeOperation = 'lighter';
+  for (const q of puffs) if (q.heat > 0) stamp(q, 0, 0, 0.12 * q.heat);
+  sc.globalCompositeOperation = 'source-over';
+  sc.setTransform(1, 0, 0, 1, 0, 0);
+  sc.globalAlpha = 1;
+  // Shadow: the same puffs tinted warm grey, laid 3 px down-sun under the white.
+  const tc = shadeLayer.getContext('2d');
+  tc.globalCompositeOperation = 'copy';
+  tc.drawImage(smokeLayer, 0, 0);
+  tc.globalCompositeOperation = 'source-in';
+  tc.fillStyle = SMOKE.shadow;
+  tc.fillRect(0, 0, W, H);
+  tc.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = SMOKE.shadowAlpha;
+  ctx.drawImage(shadeLayer, sx, sy);
+  ctx.globalAlpha = 1;
+  ctx.drawImage(smokeLayer, 0, 0);
   ctx.restore();
 }
 
