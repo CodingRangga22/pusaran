@@ -498,7 +498,8 @@ function drawGround(ctx, P, scene, hz) {
   // Depth haze in three bands, each reaching down to the ground it covers (8, 3.5 and
   // 1.4 km out), stacked so the air is lightest at the horizon and clears toward the camera.
   if (hz) {
-    const k = 1 - 0.6 * (L.clear ?? 0); // a clear-air venue keeps its colour to the horizon
+    // A clear-air venue keeps its colour to the horizon; so does the view through the canopy.
+    const k = (1 - 0.6 * (L.clear ?? 0)) * (P.cam.mode === 'cockpit' ? 0.45 : 1);
     const h = Math.max(cam.y, 4);
     const ex = hz.B.x - hz.A.x, ey = hz.B.y - hz.A.y;
     const el = Math.hypot(ex, ey) || 1;
@@ -1137,8 +1138,13 @@ let smokeLayer = null;
  * aircraft and its smoke. Drawn into the world, above the terrain; clipped away from the HUD
  * panels in `clip`, which are drawn over it.
  */
-export const RIBBON = { tailPx: 26, endPx: 4, tailAlpha: 0.95, color: [255, 246, 236], hotPx: 36 };
-export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null) {
+export const RIBBON = { tailPx: 26, endPx: 4, tailAlpha: 0.95, color: [255, 246, 236], hotPx: 36, holdPx: 15, holdAlpha: 0.8 };
+/**
+ * `hold` (seconds): smoke younger than this belongs to the figure still being scored. It keeps
+ * at least RIBBON.holdAlpha opacity and holdPx width the whole way round; only what is older
+ * than the figure tapers and fades.
+ */
+export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null, hold = 0) {
   const night = Boolean(scene.light.night);
   const color = night ? [255, 236, 214] : RIBBON.color;
   strands = strands.map((s) => s.slice());
@@ -1174,14 +1180,23 @@ export function drawSmoke(ctx, P, strands, scene, clip = [], tail = null) {
     // closer than 2 px on screen. Points behind the camera break the path.
     const runs = [];
     let cur = [];
+    // The first point of this strand laid during the scored figure (n when there is none).
+    let iB = n;
+    if (hold > 0) { iB = 0; while (iB < n && strand[iB].age > hold) iB++; }
+    const look = (i) => {
+      if (iB >= n) { const u = i / (n - 1); return [RIBBON.endPx + (RIBBON.tailPx - RIBBON.endPx) * u, RIBBON.tailAlpha * u ** 0.7]; }
+      if (i >= iB) { const u = n - 1 > iB ? (i - iB) / (n - 1 - iB) : 1; return [RIBBON.holdPx + (RIBBON.tailPx - RIBBON.holdPx) * u, RIBBON.holdAlpha + (RIBBON.tailAlpha - RIBBON.holdAlpha) * u]; }
+      const u = i / iB;
+      return [RIBBON.endPx + (RIBBON.holdPx - RIBBON.endPx) * u, RIBBON.holdAlpha * u ** 0.7];
+    };
     for (let i = 0; i < n; i++) {
       const p = P.project(strand[i].pos);
       if (!p || p.z < 1) { if (cur.length > 1) runs.push(cur); cur = []; continue; }
-      const u = i / (n - 1);
       const near = smoothstep(3, 12, p.z); // smoke the camera flies through would fill the screen
       const last = cur[cur.length - 1];
       if (last && i < n - 1 && Math.hypot(p.x - last.x, p.y - last.y) < 2) continue;
-      cur.push({ x: p.x, y: p.y, w: (RIBBON.endPx + (RIBBON.tailPx - RIBBON.endPx) * u) * (0.35 + 0.65 * fade), a: RIBBON.tailAlpha * u ** 0.7 * fade * near });
+      const [w, a] = look(i);
+      cur.push({ x: p.x, y: p.y, w: w * (0.35 + 0.65 * fade), a: a * fade * near });
     }
     if (cur.length > 1) runs.push(cur);
     if (!runs.length) continue;

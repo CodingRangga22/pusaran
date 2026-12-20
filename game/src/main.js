@@ -230,10 +230,20 @@ export function renderFlying(run, scene, cam) {
   if (run.figure?.ribbon) drawRibbon(ctx, P, run.figure, run.ribbonCut, scene);
   const lead = leadPosition(run);
   if (lead) drawLeadAircraft(ctx, P, lead, scene, run.t);
-  if (!run.noSmoke) drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H), run.smokeOn && cam.mode !== 'cockpit' ? tailPoint(run.flight, run.plane, S) : null);
+  if (!run.noSmoke) drawSmoke(ctx, P, ribbonStrands(run.smoke, run.t, run.windVec), scene, hudPanels(run, W, H), run.smokeOn && cam.mode !== 'cockpit' ? tailPoint(run.flight, run.plane, S) : null, run.phase === 'figure' ? run.t - run.figureStart + 0.5 : 0);
   const plane = cam.mode !== 'cockpit' ? drawAircraft(ctx, P, run.flight, run.plane, scene, run.t, run.engineCut, S) : null;
   if (scene.light.night) drawNightLights(ctx, P, run.flight, run.t, cam.mode === 'cockpit');
-  if (cam.mode === 'cockpit') drawCockpit(ctx, W, H, P, scene, run, H - PANEL_H);
+  if (cam.mode === 'cockpit') {
+    // Through the glass the world reads as bright daylight: more contrast and colour than the
+    // hazy chase view, before the canopy and panel are drawn over it.
+    if (!scene.light.night) {
+      ctx.save();
+      ctx.filter = 'contrast(1.35) saturate(1.6)';
+      ctx.drawImage(ctx.canvas, 0, 0);
+      ctx.restore();
+    }
+    drawCockpit(ctx, W, H, P, scene, run, H - PANEL_H);
+  }
   const view = { pins, rings, plane, ghostAt, next: nextGateInfo(run), gateDist: distanceToGate(run), lead: Boolean(lead) };
   const hud = drawHud(ctx, run, W, H, view);
   // Layout assert: the aircraft clear of every panel, tape and label, and inside the frame.

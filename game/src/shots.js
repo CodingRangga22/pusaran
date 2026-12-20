@@ -131,6 +131,7 @@ export function prepareShot(name, seed, k) {
     const shaped = (r) => r.final + (r.ideal && spread(r.ideal) > 60 ? 3 : 0) - (r.missed ? 99 : 0);
     const best = run.results.reduce((b, r, i) => (shaped(r) > shaped(run.results[b]) ? i : b), 0);
     state.run = run;
+    assertNoTen([...run.results.flatMap((r) => [r.final, ...(r.marks ?? [])]), ...Object.values(before?.figBest ?? {})], 'debrief');
     k.drawDebrief(ctx, W, H, run, { pick: pickId !== null ? Number(pickId) : best, before }, [], career);
     return;
   }
@@ -271,6 +272,7 @@ export function prepareShot(name, seed, k) {
     cockpitIfAsked(run);
     k.renderFlying(run, state.scene, state.cam);
     assertGateSpeed(run);
+    assertNoTen(run.results.flatMap((r) => [r.final, ...r.marks]), 'decision');
     return;
   }
 
@@ -298,11 +300,14 @@ export function prepareShot(name, seed, k) {
   frameIfAsked(run);
   trailIfAsked(run);
   worldIfAsked(run);
-  // Keep the previous figure's real result banner on screen for the cover.
+  // The cover's banner: the figure on screen as the judges mark it right now, so its grade is
+  // the judges' average beside it (between figures, the last figure's real result).
   const prev = run.results[run.results.length - 1];
-  if (prev) {
-    run.callouts = [{ text: `${prev.onTheLine ? 'ON THE LINE' : prev.verdict} +${prev.points}`, sub: `${prev.name.toUpperCase()} · ${prev.verdict} ${prev.final.toFixed(1)}`, tone: 'gold', t: run.t - 1, life: 10 }];
-    window.__prev = { marks: prev.marks, final: prev.final };
+  const live = run.phase === 'figure' && run.live;
+  const shown = live ? { ...live, name: run.figure.name } : prev;
+  if (shown) {
+    run.callouts = [{ text: `${shown.onTheLine ? 'ON THE LINE' : shown.verdict} +${shown.points}`, sub: `${shown.name.toUpperCase()} · ${shown.verdict} ${shown.final.toFixed(1)}`, tone: 'gold', t: run.t - 1, life: 10 }];
+    window.__prev = { marks: shown.marks, final: shown.final };
     run.lastResultAt = -99;
   }
   // The cover's counter strip, counted from the game's own data. "Every show proven
@@ -317,6 +322,7 @@ export function prepareShot(name, seed, k) {
   if (q.has('hero')) run.hero = num('hero', 1);
   k.renderFlying(run, state.scene, state.cam);
   assertGateSpeed(run);
+  assertNoTen([...(live ? [live.final, ...live.marks] : []), ...(shown ? [shown.final] : [])], 'cover');
   // The tail's screen position, for the smoke-pixel check (tools/smoke-check.py).
   {
     window.__prev ??= {};
@@ -349,6 +355,12 @@ export function prepareShot(name, seed, k) {
  * A shot that shows a gate's speed window must show an aircraft that agrees with it: the
  * airspeed inside the window, and no full throttle while still below it.
  */
+/** No screenshot shows a perfect 10: a 10 reads as a judge that cannot tell good from great. */
+function assertNoTen(values, where) {
+  const ten = values.filter((v) => typeof v === 'number' && v >= 9.95);
+  if (ten.length) addProblem({ text: `${ten.length} mark(s) of 10`, box: where, why: 'a perfect 10 on a screenshot', over: 0 });
+}
+
 function assertGateSpeed(run) {
   if (!run.figure || run.phase !== 'transit') return;
   const [lo, hi] = run.figure.gate.speedWin;

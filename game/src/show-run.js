@@ -362,7 +362,7 @@ export function stepRun(run, input, dt) {
     // The judges mark as you fly: twice a second, the trace so far against the ideal so far.
     if (run.stepCount % 30 === 0 && run.progress >= 0.2 * n) {
       const r = provisionalScore(run.figure, run.record, run.gatePass, hashSeed(run.seed, run.figIndex, 'judges'), run.progress);
-      run.live = { marks: r.marks, final: r.final };
+      run.live = { marks: r.marks, final: r.final, points: r.points, verdict: r.verdict, onTheLine: r.onTheLine };
     }
     const maxTime = traceLength(run.figure.points) / 35 + 14;
     if (run.progress >= n - 3 || run.t - run.figureStart > maxTime || run.lostTime > 3) {

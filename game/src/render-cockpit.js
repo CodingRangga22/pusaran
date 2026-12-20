@@ -18,72 +18,194 @@ function coamingY(x, W) {
 function glass(ctx, W, H, P, scene) {
   const sun = scene.light.night ? null : P.projectDir(scene.sunDir);
   ctx.save();
+  if (!scene.light.night) {
+    // The tinted sun band across the top of the canopy: it turns the glare-washed sky blue.
+    const t = ctx.createLinearGradient(0, 0, 0, 330);
+    t.addColorStop(0, 'rgba(70,135,215,0.85)');
+    t.addColorStop(0.55, 'rgba(120,175,235,0.45)');
+    t.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.fillStyle = t;
+    ctx.fillRect(0, 0, W, 330);
+  }
   ctx.globalCompositeOperation = 'screen';
   if (sun && sun.x > -300 && sun.x < W + 300 && sun.y > -300 && sun.y < H) {
-    const g = ctx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, 320);
-    g.addColorStop(0, 'rgba(255,226,170,0.5)');
-    g.addColorStop(0.2, 'rgba(255,205,140,0.16)');
+    const g = ctx.createRadialGradient(sun.x, sun.y, 0, sun.x, sun.y, 200);
+    g.addColorStop(0, 'rgba(255,226,170,0.32)');
+    g.addColorStop(0.25, 'rgba(255,205,140,0.08)');
     g.addColorStop(1, 'rgba(255,200,140,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, H);
-    // Flare ghosts along the line from the sun through the centre of the glass.
-    const cx = W / 2, cy = H * 0.42;
-    for (const [k, r, a] of [[0.55, 26, 0.16], [0.9, 12, 0.22], [1.35, 44, 0.1], [1.7, 18, 0.14]]) {
-      const x = sun.x + (cx - sun.x) * k * 2 * 0.5, y = sun.y + (cy - sun.y) * k;
-      const gg = ctx.createRadialGradient(x, y, 0, x, y, r);
-      gg.addColorStop(0, `rgba(190,230,255,${a})`);
-      gg.addColorStop(1, 'rgba(190,230,255,0)');
-      ctx.fillStyle = gg;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-    }
   }
-  // Streaks of reflected sky across the curved glass.
-  for (const [x0, w, a] of [[170, 120, 0.09], [330, 40, 0.07], [880, 150, 0.06], [1090, 50, 0.08]]) {
-    const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
-    g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(0.5, `rgba(235,245,255,${a})`);
-    g.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(x0, 0); ctx.lineTo(x0 + w, 0);
-    ctx.lineTo(x0 + w - 260, H); ctx.lineTo(x0 - 260, H);
-    ctx.closePath(); ctx.fill();
-  }
+  // One thin glare streak across the curved glass.
+  const g = ctx.createLinearGradient(820, 0, 846, 0);
+  g.addColorStop(0, 'rgba(255,255,255,0)');
+  g.addColorStop(0.5, 'rgba(255,250,240,0.22)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(820, 40); ctx.lineTo(846, 40); ctx.lineTo(626, 560); ctx.lineTo(600, 560);
+  ctx.closePath(); ctx.fill();
   ctx.restore();
 }
 
-/** The canopy frame: two windscreen posts rising from the coaming into the top bow. */
-function frame(ctx, W) {
-  const post = (side) => {
-    const x0 = side < 0 ? 0 : W, s = -side; // s points into the screen
-    ctx.beginPath();
-    ctx.moveTo(x0, coamingY(x0, W) - 4);
-    ctx.lineTo(x0 + s * 64, coamingY(x0 + s * 64, W) - 4);
-    ctx.quadraticCurveTo(x0 + s * 150, 210, x0 + s * 330, 30);
-    ctx.lineTo(x0 + s * 360, 0);
-    ctx.lineTo(x0, 0);
-    ctx.closePath();
-  };
-  for (const side of [-1, 1]) {
-    post(side);
-    const g = ctx.createLinearGradient(side < 0 ? 0 : W, 0, side < 0 ? 200 : W - 200, 0);
-    g.addColorStop(0, '#0c0e0f'); g.addColorStop(0.75, '#1d2225'); g.addColorStop(1, '#2a3034');
-    ctx.fillStyle = g;
-    ctx.fill();
-    // A lit edge where the post meets the glass.
-    ctx.strokeStyle = 'rgba(255,214,160,0.35)'; ctx.lineWidth = 2;
-    ctx.beginPath();
-    const x0 = side < 0 ? 0 : W, s = -side;
-    ctx.moveTo(x0 + s * 64, coamingY(x0 + s * 64, W) - 4);
-    ctx.quadraticCurveTo(x0 + s * 150, 210, x0 + s * 330, 30);
-    ctx.stroke();
+/** The windscreen post's inner edge (left side, x from the screen edge) at parameter t, 0 at the coaming. */
+function postEdge(t, W) {
+  const x0 = 64, y0 = coamingY(64, W) - 4, u = 1 - t;
+  return { x: u * u * x0 + 2 * u * t * 150 + t * t * 330, y: u * u * y0 + 2 * u * t * 210 + t * t * 30 };
+}
+
+/** Points of the post's inner edge between two heights, x shifted by dx (left-side coordinates). */
+function edgeBetween(W, yLow, yHigh, dx) {
+  const pts = [];
+  for (let i = 0; i <= 40; i++) {
+    const p = postEdge(i / 40, W);
+    if (p.y <= yLow && p.y >= yHigh) pts.push({ x: p.x + dx, y: p.y });
   }
-  // The top bow across the canopy, behind the heading ribbon.
-  ctx.fillStyle = '#15191b';
+  return pts;
+}
+
+/** Warm panel light rising from the coaming onto whatever was just filled. */
+function panelGlow(ctx, x, y, r, a) {
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, `rgba(255,176,80,${a})`);
+  g.addColorStop(0.55, `rgba(255,160,70,${a * 0.35})`);
+  g.addColorStop(1, 'rgba(255,160,70,0)');
+  ctx.fillStyle = g;
+  ctx.fill();
+}
+
+function placard(ctx, x, y, w, lines, bg = '#d9d2bf', fg = '#1b1a16') {
+  const h = 6 + lines.length * 12;
+  ctx.fillStyle = '#0b0c0c';
+  ctx.fillRect(x - 1, y - 1, w + 2, h + 2);
+  ctx.fillStyle = bg;
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = fg;
+  ctx.font = 'bold 9px Arial, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  lines.forEach((l, i) => ctx.fillText(l, x + w / 2, y + 9 + i * 12));
+  // Screw heads at the corners.
+  ctx.fillStyle = '#6b6a63';
+  for (const [sx, sy] of [[x + 3, y + 3], [x + w - 3, y + 3], [x + 3, y + h - 3], [x + w - 3, y + h - 3]]) { ctx.beginPath(); ctx.arc(sx, sy, 1.2, 0, TAU); ctx.fill(); }
+}
+
+/**
+ * The canopy frame either side of the windscreen: the post, a quarter window behind it, the
+ * side rail, a mirror or placards up top, the trim wheel or canopy latch low down, all lit
+ * warm from below by the panel lights. Drawn in left-side coordinates, mirrored for the right.
+ */
+function frame(ctx, W) {
+  const winTop = 112, winLow = 468, sill = 22;
+  for (const side of [-1, 1]) {
+    const X = (x) => (side < 0 ? x : W - x);
+    const path = (pts) => { ctx.beginPath(); pts.forEach((p, i) => (i ? ctx.lineTo(X(p.x), p.y) : ctx.moveTo(X(p.x), p.y))); ctx.closePath(); };
+    const outline = [{ x: 0, y: coamingY(0, W) - 4 }, ...edgeBetween(W, 999, 0, 0), { x: 360, y: 0 }, { x: 0, y: 0 }];
+    // The quarter window: glass between the side rail and the post member.
+    const inner = edgeBetween(W, winLow, winTop, -46);
+    const win = [{ x: sill, y: winLow }, ...inner, { x: sill, y: 196 }];
+    // 1. Painted metal of the frame, with the quarter window cut out of it.
+    ctx.save();
+    ctx.beginPath();
+    outline.forEach((p, i) => (i ? ctx.lineTo(X(p.x), p.y) : ctx.moveTo(X(p.x), p.y)));
+    ctx.closePath();
+    win.slice().reverse().forEach((p, i) => (i ? ctx.lineTo(X(p.x), p.y) : ctx.moveTo(X(p.x), p.y)));
+    ctx.closePath();
+    const g = ctx.createLinearGradient(X(0), 0, X(300), 0);
+    g.addColorStop(0, '#2b3135'); g.addColorStop(0.6, '#3a4247'); g.addColorStop(1, '#4a5257');
+    ctx.fillStyle = g;
+    ctx.fill('evenodd');
+    ctx.clip('evenodd');
+    ctx.beginPath(); ctx.rect(0, 0, W, ctx.canvas.height);
+    panelGlow(ctx, X(70), 620, 460, 0.34);
+    // The post member's highlight running up its length, and rivets along it.
+    ctx.strokeStyle = 'rgba(255,214,160,0.22)'; ctx.lineWidth = 3;
+    const mid = edgeBetween(W, 590, 20, -23);
+    ctx.beginPath(); mid.forEach((p, i) => (i ? ctx.lineTo(X(p.x), p.y) : ctx.moveTo(X(p.x), p.y))); ctx.stroke();
+    ctx.fillStyle = 'rgba(16,18,19,0.8)';
+    for (const p of edgeBetween(W, 560, 40, -10).filter((_, i) => i % 2 === 0)) { ctx.beginPath(); ctx.arc(X(p.x), p.y, 1.8, 0, TAU); ctx.fill(); }
+    ctx.restore();
+    // 2. The quarter window: a faint blue tint, one reflection, a rubber seal and a lit inner lip.
+    path(win);
+    ctx.fillStyle = 'rgba(150,200,230,0.08)';
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0a0c0d'; ctx.lineWidth = 7; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,214,160,0.3)'; ctx.lineWidth = 1.5;
+    path(win.map((p) => ({ x: p.x + 4, y: p.y })));
+    ctx.stroke();
+    ctx.save();
+    path(win); ctx.clip();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)'; ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.moveTo(X(40), 420); ctx.lineTo(X(190), 150); ctx.stroke();
+    ctx.restore();
+    // 3. The side rail (canopy sill) across the bottom of the quarter window, with rivets.
+    ctx.beginPath();
+    ctx.moveTo(X(0), winLow + 4); ctx.lineTo(X(postEdge(0.155, W).x), winLow + 4); ctx.lineTo(X(postEdge(0.12, W).x), winLow + 30); ctx.lineTo(X(0), winLow + 30); ctx.closePath();
+    const rg = ctx.createLinearGradient(0, winLow + 4, 0, winLow + 30);
+    rg.addColorStop(0, '#5b6368'); rg.addColorStop(0.4, '#40474b'); rg.addColorStop(1, '#22272a');
+    ctx.fillStyle = rg; ctx.fill();
+    ctx.strokeStyle = 'rgba(255,200,140,0.45)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(X(0), winLow + 5); ctx.lineTo(X(postEdge(0.155, W).x), winLow + 5); ctx.stroke();
+    ctx.fillStyle = '#1a1d1f';
+    for (let x = 10; x < postEdge(0.12, W).x - 6; x += 16) { ctx.beginPath(); ctx.arc(X(x), winLow + 18, 1.8, 0, TAU); ctx.fill(); }
+    if (side < 0) {
+      // Left: the rear-view mirror on its stalk, and the trim wheel below the rail.
+      ctx.fillStyle = '#16191b';
+      ctx.fillRect(X(162) - 3, 0, 6, 44);
+      ctx.fillStyle = '#0c0e0f';
+      ctx.beginPath(); ctx.roundRect(X(96), 40, 144, 52, 10); ctx.fill();
+      const mg = ctx.createLinearGradient(0, 45, 0, 87);
+      mg.addColorStop(0, '#8fc4ea'); mg.addColorStop(0.55, '#d9e7ee'); mg.addColorStop(0.62, '#6f9a63'); mg.addColorStop(1, '#4d7346');
+      ctx.fillStyle = mg;
+      ctx.beginPath(); ctx.roundRect(X(96) + 5, 45, 134, 42, 7); ctx.fill();
+      // The fin and tailplane seen in the mirror.
+      ctx.fillStyle = '#c8402f';
+      ctx.beginPath(); ctx.moveTo(X(96) + 66, 87); ctx.lineTo(X(96) + 74, 58); ctx.lineTo(X(96) + 82, 58); ctx.lineTo(X(96) + 86, 87); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e9e3d6';
+      ctx.fillRect(X(96) + 30, 80, 92, 5);
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.beginPath(); ctx.moveTo(X(96) + 14, 45); ctx.lineTo(X(96) + 40, 45); ctx.lineTo(X(96) + 20, 87); ctx.lineTo(X(96) + 6, 87); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,214,160,0.4)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(X(96), 40, 144, 52, 10); ctx.stroke();
+      // Trim wheel, edge on, its ridged rim catching the panel light; a white index on it.
+      const tx = 8, ty = winLow + 38, tw = 36, th = 78;
+      const tg = ctx.createLinearGradient(tx, 0, tx + tw, 0);
+      tg.addColorStop(0, '#15181a'); tg.addColorStop(0.45, '#3c4448'); tg.addColorStop(1, '#101214');
+      ctx.fillStyle = '#08090a';
+      ctx.beginPath(); ctx.roundRect(tx - 4, ty - 4, tw + 8, th + 8, 6); ctx.fill();
+      ctx.fillStyle = tg;
+      ctx.beginPath(); ctx.roundRect(tx, ty, tw, th, 8); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,190,120,0.35)'; ctx.lineWidth = 1;
+      for (let y = ty + 5; y < ty + th - 2; y += 6) { ctx.beginPath(); ctx.moveTo(tx + 3, y); ctx.lineTo(tx + tw - 3, y); ctx.stroke(); }
+      ctx.fillStyle = '#f2efe6';
+      ctx.fillRect(tx + 2, ty + 34, tw - 4, 4);
+      placard(ctx, 46, winLow + 8, 34, ['TRIM'], '#1c2022', '#e6dfcc');
+    } else {
+      // Right: the placards up top, and the red canopy latch below the rail.
+      placard(ctx, X(250), 40, 150, ['VA 135 KT  ·  VNE 220 KT', 'SMOKE OIL: DISPLAY ONLY', 'NO SMOKE OVER THE CROWD']);
+      const lx = X(14), ly = winLow + 44;
+      ctx.fillStyle = '#08090a';
+      ctx.beginPath(); ctx.arc(lx, ly, 9, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#b3261e'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(lx - 34, ly + 40); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,170,140,0.6)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(lx - 3, ly + 2); ctx.lineTo(lx - 33, ly + 37); ctx.stroke();
+      placard(ctx, X(84), winLow + 8, 72, ['CANOPY LOCK'], '#b3261e', '#fff4e6');
+    }
+    // 4. The lit edge where the post meets the windscreen.
+    ctx.strokeStyle = 'rgba(255,214,160,0.45)'; ctx.lineWidth = 2;
+    const e = edgeBetween(W, 999, 0, 0);
+    ctx.beginPath(); e.forEach((p, i) => (i ? ctx.lineTo(X(p.x), p.y) : ctx.moveTo(X(p.x), p.y))); ctx.stroke();
+  }
+  // The top bow across the canopy, behind the heading ribbon, with its lit lower edge and rivets.
+  const bg = ctx.createLinearGradient(0, 0, 0, 64);
+  bg.addColorStop(0, '#22282b'); bg.addColorStop(1, '#3a4246');
+  ctx.fillStyle = bg;
   ctx.beginPath();
   ctx.moveTo(0, 0); ctx.lineTo(W, 0); ctx.lineTo(W, 22); ctx.quadraticCurveTo(W / 2, 64, 0, 22); ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = 'rgba(255,214,160,0.25)'; ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(255,214,160,0.35)'; ctx.lineWidth = 1.5;
   ctx.beginPath(); ctx.moveTo(0, 22); ctx.quadraticCurveTo(W / 2, 64, W, 22); ctx.stroke();
 }
 
